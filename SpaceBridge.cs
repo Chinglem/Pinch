@@ -35,7 +35,7 @@ public sealed class SpaceBridge:ExtTrackingModule {
         pico.Logger=Logger; pico.ModuleInformation=ModuleInformation; pico.Status=Status;
         (eyes,face)=pico.Initialize(eyeAvailable,expressionAvailable);
         ModuleInformation=pico.ModuleInformation;
-        ModuleInformation.Name="Space Pro + Quest template";
+        ModuleInformation.Name="Pinch · PICO";
         try {
             map=MemoryMappedFile.CreateOrOpen("PicoSoloTemplateV1",512);
             view=map.CreateViewAccessor();

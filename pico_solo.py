@@ -175,7 +175,7 @@ class Session:
         if not (self.dir/module).exists():
             source=Path(os.environ['APPDATA'])/'VRCFaceTracking/CustomLibs/f3df57d5-1c5b-887d-abb0-be555e14bf09'/module
             if not source.is_file():
-                raise FileNotFoundError('请先通过官方渠道安装 PICO Space Pro FT Module，或将合法取得的 VRCFTPicoModule.dll 放在 host 目录。')
+                raise FileNotFoundError('请先通过官方渠道安装 PICO 面捕模块，或将合法取得的 VRCFTPicoModule.dll 放在 host 目录。')
             shutil.copyfile(source,self.dir/module)
         self.csv=self.dir/'SpaceProRaw.csv'
         self.mem=mmap.mmap(-1,512,tagname='PicoSoloTemplateV1')

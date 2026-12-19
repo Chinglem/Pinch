@@ -1,4 +1,4 @@
-"""Pinch UI with direct Space Pro tracking."""
+"""Pinch UI with direct PICO tracking."""
 import sys, os, ctypes, time
 from pathlib import Path
 from pinch import Window, QApplication, QMessageBox, STYLE, btn, lab, card, line, read, write, POSES

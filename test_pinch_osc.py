@@ -125,7 +125,8 @@ try:
     forwarded, _ = sink.recvfrom(65535)
     assert abs(struct.unpack('>f', forwarded[-4:])[0] - .5) < 1e-6
     deadline = time.monotonic() + 1
-    while relay.count < 1 and time.monotonic() < deadline:
+    # The receiver can wake up before the relay increments its send counter.
+    while (relay.count < 1 or relay.sent < 1) and time.monotonic() < deadline:
         time.sleep(.005)
     assert relay.count == relay.sent == 1
     sender.sendto(face_packet, ('127.0.0.1', relay._socket.getsockname()[1]))

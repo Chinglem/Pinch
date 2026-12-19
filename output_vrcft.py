@@ -156,7 +156,7 @@ def mapping_loop(src,mem,stop,get_settings,report,contact_state=None):
                 last_jaw=None
                 hold.reset()
                 last_source=last_stamp=0
-                report[0]='使用原始输出' if not enabled else '等待 Space Pro 数据'
+                report[0]='使用原始输出' if not enabled else '等待 PICO 面捕数据'
             else:
                 stamp,row,_=src.frames[-1]
                 if row!=old or settings!=last_settings:

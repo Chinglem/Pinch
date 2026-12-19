@@ -1,4 +1,4 @@
-Pinch · PICO Space Pro | 作者 Shen
+Pinch · PICO 面部追踪工具
 第三方软件声明
 
 以下许可仅适用于对应组件。Pinch 原创部分采用 MIT 许可证，详见 LICENSE。项目与 PICO、VRChat 和 VRCFaceTracking 无官方隶属关系。
@@ -21,5 +21,5 @@ https://github.com/getsentry/sentry-dotnet/tree/6.0.0
 https://code.qt.io/cgit/pyside/pyside-setup.git/tree/?h=v6.8.3
 https://download.qt.io/archive/qt/6.8/6.8.3/
 • .NET 10 Runtime，见 https://github.com/dotnet/runtime
-• PICO 互联和 PICO Space Pro FT Module 由 PICO 提供，遵循官方条款。需从官方渠道单独获取 VRCFTPicoModule.dll。
+• PICO 互联和 PICO 面捕模块（VRCFTPicoModule.dll）由 PICO 提供，遵循官方条款。便携版附带面捕模块，从源码构建时需从官方渠道获取。
 https://bytedance.larkoffice.com/wiki/T98GwHdHPizpxJkpRaWcJAkEnMc

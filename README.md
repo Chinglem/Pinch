@@ -1,12 +1,12 @@
 # Pinch
 
-**PICO Space Pro 面部追踪工具 · Windows x64 · 作者 Shen**
+**PICO 面部追踪工具 · Windows x64**
 
-Pinch 通过 PICO 互联读取眼动和面部表情，校准后通过 OSC 发送给 VRChat。启动 Pinch 时可以关闭 VRCFaceTracking 桌面程序。
+支持 **PICO 4 Pro** 和 **PICO Space Pro**。Pinch 通过 PICO 互联读取眼动和面部表情，校准后通过 OSC 发送给 VRChat。无需启动 VRCFaceTracking 桌面程序。
 
-**[下载 Windows x64 便携版](https://github.com/Chinglem/Pinch/releases/latest)**　选择发布页中以 `Pinch-Shen-Portable` 开头的 ZIP，完整解压后双击 `Pinch.exe`。请保留旁边的 `_internal` 文件夹。无需另装 Python 或 .NET。
+**[下载 Windows x64 便携版](https://github.com/Chinglem/Pinch/releases/latest)**　下载发布页中的 `Pinch-Windows-x64.zip`，完整解压后双击 `Pinch.exe`。请保留旁边的 `_internal` 文件夹。无需另装 Python 或 .NET。
 
-便携版内置 Shen 的 23 项校准预设。已有个人校准优先，可在「校准」页单独重录动作，或使用「恢复初始档案」还原内置动作。
+便携版内置 23 项校准预设。已有个人校准优先，可在「校准」页单独重录动作，或使用「恢复初始档案」还原内置动作。
 
 - **嘴部校准**　分别校准露齿、张嘴、微笑和嘴角下垂。左右嘴角独立计算，张嘴时也能保留哭脸。
 - **实时调整**　查看采样和输出频率，调整整体或分项校准强度。开启插帧后，目标输出频率为 100 Hz，实际频率取决于设备和系统负载。
@@ -16,13 +16,13 @@ Pinch 通过 PICO 互联读取眼动和面部表情，校准后通过 OSC 发送
 
 ## 从源码运行
 
-当前版本支持 PICO Space Pro，加载 PICO 官方模块。仓库提供 Python 界面、映射算法、C# 采集宿主源码和构建脚本。GitHub 的源码压缩包需要先构建才能运行。
+两款头显共用 PICO 官方面捕模块，无需切换型号。仓库提供 Python 界面、映射算法、C# 采集宿主源码和构建脚本。GitHub 的源码压缩包需要先构建才能运行。
 
 ### 准备环境
 
 1. 在 Windows x64 安装 Python 3.12 x64（含 Python Launcher 和 pip）、[.NET 10 Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0/runtime) 和 [PowerShell 7.6 或以上版本](https://github.com/PowerShell/PowerShell/releases)。
 2. 安装 [VRCFaceTracking](https://github.com/benaclejames/VRCFaceTracking)，构建时需从其安装目录读取 Core、SDK 和相关依赖。已验证的 Core 对应[这个提交](https://github.com/benaclejames/VRCFaceTracking/tree/3d36379253d26961560d84acecd01d509aea467a)。宿主依赖该版本的参数接口，其他版本可能需要适配。
-3. 按 [PICO 官方说明](https://bytedance.larkoffice.com/wiki/T98GwHdHPizpxJkpRaWcJAkEnMc) 获取 PICO Space Pro FT Module。可先在 VRCFaceTracking 中安装模块，也可以在构建时指定 DLL 路径。
+3. 按 [PICO 官方说明](https://bytedance.larkoffice.com/wiki/T98GwHdHPizpxJkpRaWcJAkEnMc) 获取 PICO 面捕模块（`VRCFTPicoModule.dll`）。可先在 VRCFaceTracking 中安装模块，也可以在构建时指定 DLL 路径。
 
 ### 构建与启动
 
