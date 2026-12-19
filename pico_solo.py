@@ -1,14 +1,36 @@
-import ctypes, math, mmap, os, shutil, socket, struct, subprocess, tempfile, threading, time
+import json, ctypes, math, mmap, os, shutil, socket, struct, subprocess, tempfile, threading, time
 from pathlib import Path
 from output_vrcft import mapping_loop
 from headset import pico
-from avatar_bits import discover_avatar_parameters, AvatarError
+from avatar_bits import flatten_parameter_types
 from pinch_osc import _message, _boolean, _bundle, face_blob_packet
 from collections import deque
 
 ROOT=Path(__file__).resolve().parent
 LOCAL=Path(os.environ['LOCALAPPDATA'])/'PicoSolo'
 OSC_PARAMETER_ROOT='/avatar/parameters/'
+
+def connection_update(line):
+    """Decode one snapshot from the dedicated VRCFT OSCQuery process."""
+    states={
+        b'searching':'未发现 VRChat OSCQuery',
+        b'loading':'正在读取头像',
+        b'pending':'等待头像参数',
+        b'offline':'VRChat 连接中断',
+    }
+    if line in states:
+        return None,None,{},False,states[line]
+    number,body=line.split(b' ',1)
+    port=int(number)
+    if not 1<=port<=65535:raise ValueError('Invalid OSC port')
+    avatar=json.loads(body)['CONTENTS']
+    avatar_id=(avatar.get('change',{}).get('VALUE') or [None])[0]
+    types=flatten_parameter_types(avatar['parameters'].get('CONTENTS',{}))
+    full_face=avatar.get('avatarfullfacetracking',{}).get('VALUE')==[True]
+    # Some clients omit /avatar/change until the first switch. Core still
+    # accepts the parameter tree when the identity is unavailable.
+    return port,avatar_id,types,full_face,'未检测到兼容的面部参数'
+
 
 def _channel(key):
     try:
@@ -159,7 +181,6 @@ class Session:
         self.mem=mmap.mmap(-1,512,tagname='PicoSoloTemplateV1')
         self.mem[:]=bytes(512)
         self.frames=deque(maxlen=3)
-        self.capture_history=deque(maxlen=120)
         self.settings=True,.92,True,0.
         self.contact=JawContact()
         self.send=True
@@ -174,6 +195,7 @@ class Session:
         self.samples=0
         self.groups=(1.,)*14
         self.proc=None
+        self.query_proc=None
         self.threads=[threading.Thread(target=f,daemon=True) for f in (self.read,self.query,self.map,self.run)]
         for t in self.threads:t.start()
 
@@ -186,23 +208,38 @@ class Session:
                     self.samples+=1
                     stamp=time.monotonic()
                     self.frames.append((stamp,row,meta))
-                    self.capture_history.append((stamp,row.copy(),meta))
             except (OSError,ValueError):pass
             self.stop.wait(.15)
+
+    def start_host(self,log,*args):
+        portable=self.dir/'dotnet.exe'
+        env=os.environ.copy()
+        if portable.is_file():
+            env.update(DOTNET_ROOT=str(self.dir),DOTNET_ROOT_X64=str(self.dir),
+                       DOTNET_MULTILEVEL_LOOKUP='0')
+        command=[str(portable) if portable.is_file() else 'dotnet','PicoHost.dll',str(os.getpid()),*args]
+        return subprocess.Popen(command,env=env,cwd=self.dir,stdout=subprocess.PIPE,
+                                stderr=log,creationflags=subprocess.CREATE_NO_WINDOW)
 
     def query(self):
         while not self.stop.is_set():
             try:
-                port,avatar_id,avatar,types=discover_avatar_parameters()
-                full_face=(avatar.get('avatarfullfacetracking',{}).get('VALUE') or [False])[0] is True
-                reason='没有匹配的 VRCFaceTracking 表情参数' if types else '当前头像没有可读取的面部参数'
-                self.endpoint=(port,avatar_id,types,full_face,f'已连接 {port} · {reason}')
-            except AvatarError as exc:
-                self.endpoint=(None,None,{},False,str(exc))
-            except OSError:
-                self.endpoint=(None,None,{},False,'无法连接 VRChat OSCQuery mDNS 服务，请检查 OSC')
-            except Exception as exc:
-                self.endpoint=(None,None,{},False,f'解析 OSCQuery 失败 · {type(exc).__name__}')
+                with open(LOCAL/'oscquery.log','wb') as log:
+                    self.query_proc=self.start_host(log,'--oscquery')
+                    if self.stop.is_set():return
+                    for line in self.query_proc.stdout:
+                        if self.stop.is_set():return
+                        update=connection_update(line.strip())
+                        if update!=self.endpoint:self.endpoint=update
+            except (OSError,ValueError,KeyError,IndexError,TypeError,AttributeError) as exc:
+                self.status=str(exc)[:80]
+            finally:
+                if self.query_proc:
+                    self.query_proc.kill()
+                    self.query_proc.wait()
+                    self.query_proc.stdout.close()
+                    self.query_proc=None
+                self.endpoint=(None,None,{},False,'OSCQuery 正在重启')
             self.stop.wait(3)
 
     def configure_groups(self,groups):
@@ -217,20 +254,8 @@ class Session:
             while not self.stop.is_set():
                 try:
                     with open(LOCAL/'host.log','wb') as log:
-                        host_exe=self.dir/'PicoHost.exe'
-                        portable_dotnet=self.dir/'dotnet.exe'
-                        env=os.environ.copy()
-                        if host_exe.is_file():
-                            command=[str(host_exe),str(os.getpid())]
-                        elif portable_dotnet.is_file():
-                            env['DOTNET_ROOT']=str(self.dir)
-                            env['DOTNET_ROOT_X64']=str(self.dir)
-                            env['DOTNET_MULTILEVEL_LOOKUP']='0'
-                            command=[str(portable_dotnet),'PicoHost.dll',str(os.getpid())]
-                        else:
-                            command=['dotnet','PicoHost.dll',str(os.getpid())]
-                        self.proc=subprocess.Popen(command,env=env,
-                            cwd=self.dir,stdout=subprocess.PIPE,stderr=log,creationflags=subprocess.CREATE_NO_WINDOW)
+                        self.proc=self.start_host(log)
+                        if self.stop.is_set():return
                         pipe=self.proc.stdout
                         keys=pipe.readline().decode().strip().split(',')
                         if not any(k in keys for k in ('v1f|JawOpen','v2f|v2/JawOpen')):
@@ -274,7 +299,7 @@ class Session:
                                     if (version=='v2' and name=='v2/JawOpen') or (version=='v1' and name=='JawOpen'):
                                         if kind=='f':channels[key]=jaw
                             if not self.send:refresh=0;self.status='已暂停发送'
-                            elif not self.compatible:self.status=reason
+                            elif not self.compatible or self.endpoint is not endpoint:self.status=reason
                             else:
                                 if self.native_face:
                                     sock.sendto(face_blob_packet(channels),('127.0.0.1',port))
@@ -301,7 +326,8 @@ class Session:
 
     def close(self):
         self.stop.set()
-        if self.proc:self.proc.kill()
-        for t in self.threads:t.join(.6)
+        for proc in (self.proc,self.query_proc):
+            if proc:proc.kill()
+        for t in self.threads:t.join(1)
         self.mem.close()
         self.tmp.cleanup()

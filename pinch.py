@@ -187,10 +187,22 @@ class ExpressionSketch(QWidget):
             mouth.cubicTo(-12,14,-21,12,-24,-3)
             p.setPen(QPen(ink,2));p.setBrush(dark);p.drawPath(mouth)
             p.setPen(QPen(soft,1.5));p.drawLine(-19,2,19,2);p.drawLine(-12,3,-12,9);p.drawLine(0,3,0,11);p.drawLine(12,3,12,9)
+        elif key=='嘴角下沉':
+            # A single closed lip seam. Only the corners move down.
+            mouth=QPainterPath();mouth.moveTo(-23,8)
+            mouth.cubicTo(-15,-5,-8,-5,0,-5)
+            mouth.cubicTo(8,-5,15,-5,23,8)
+            pen(QColor('#f4f4f4'),3);p.drawPath(mouth)
+            for side in (-1,1):
+                p.save();p.scale(side,1)
+                pen(soft,2)
+                arrow=QPainterPath();arrow.moveTo(35,-10)
+                arrow.quadTo(36,-2,32,5)
+                arrow.moveTo(29,-1);arrow.lineTo(32,5);arrow.lineTo(38,2)
+                p.drawPath(arrow);p.restore()
         else:
             mouth=QPainterPath();mouth.moveTo(-22,0)
-            if key=='嘴角下沉':mouth.cubicTo(-11,1,11,1,22,0);mouth.cubicTo(13,12,-13,12,-22,0)
-            elif key=='鼓腮':mouth.cubicTo(-10,9,10,9,22,0)
+            if key=='鼓腮':mouth.cubicTo(-10,9,10,9,22,0)
             elif key in ('轻微微笑','自然放松'):mouth.cubicTo(-11,(14 if smile else 6),11,(14 if smile else 6),22,0)
             elif key=='抿嘴':mouth.cubicTo(-10,3,10,3,22,0)
             else:mouth.cubicTo(-10,7,10,7,22,0)

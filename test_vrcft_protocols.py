@@ -1,6 +1,19 @@
 from avatar_bits import flatten_parameter_types
-from pico_solo import layout, packets
+from pico_solo import layout, packets, connection_update
 from pinch_osc import _blob_start, face_blob_packet
+
+
+def test_connection_update():
+    import json
+    avatar={"parameters":{"CONTENTS":{"JawOpen":{"TYPE":"f"}}}}
+    def snapshot():
+        return connection_update(b'9015 '+json.dumps({"CONTENTS":avatar}).encode())
+    assert snapshot()[:4]==(9015,None,{"JawOpen":"f"},False)
+    avatar["change"]={"VALUE":["avtr_example"]}
+    avatar["avatarfullfacetracking"]={"VALUE":[True]}
+    assert snapshot()[:4]==(9015,"avtr_example",{"JawOpen":"f"},True)
+    for state in [b'searching',b'loading',b'pending',b'offline']:
+        assert connection_update(state)[:4]==(None,None,{},False)
 
 
 def test_parameter_tree_flattening():
@@ -130,6 +143,7 @@ def test_frown_with_open_jaw():
 
 
 if __name__=="__main__":
+    test_connection_update()
     test_parameter_tree_flattening()
     test_vrcft_5_versioned_paths()
     test_vrcft_1_to_4_legacy_paths_and_types()

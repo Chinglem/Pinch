@@ -24,6 +24,7 @@ $libraries = @(
     'Microsoft.Extensions.DependencyInjection.Abstractions.dll'
     'CommunityToolkit.Mvvm.dll'
     'Newtonsoft.Json.dll'
+    'Sentry.dll'
 ) | ForEach-Object { (Resolve-Path -LiteralPath (Join-Path $VrcftDir $_)).Path }
 $module = Get-Item -LiteralPath $ModulePath
 if ($module.Name -ne 'VRCFTPicoModule.dll') { throw 'ModulePath must point to VRCFTPicoModule.dll.' }
@@ -31,10 +32,10 @@ if ($module.Name -ne 'VRCFTPicoModule.dll') { throw 'ModulePath must point to VR
 # PowerShell 7 ships Roslyn. Compile against the runtime used by the host.
 $system = Get-ChildItem -LiteralPath $runtime.Path -Filter 'System.*.dll' -File |
     Where-Object { $_.Name -notlike '*.Native.dll' }
-$refs = [Microsoft.CodeAnalysis.MetadataReference[]](($libraries[0..2] + $system.FullName) |
+$refs = [Microsoft.CodeAnalysis.MetadataReference[]](($libraries + $system.FullName) |
     ForEach-Object { [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($_) })
 $trees = [Microsoft.CodeAnalysis.SyntaxTree[]]@(
-    foreach ($file in 'SpaceBridge.cs','PicoHost.cs') {
+    foreach ($file in 'SpaceBridge.cs','PicoHost.cs','VrcConnection.cs') {
         $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $file))
         [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
     }

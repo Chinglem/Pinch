@@ -4,7 +4,6 @@ from pathlib import Path
 from pinch import Window, QApplication, QMessageBox, STYLE, btn, lab, card, line, read, write, POSES
 from pico_solo import Session, LOCAL
 import output_vrcft as mapping
-from capture import analyze
 
 class Direct(Session):
     @property
@@ -37,6 +36,8 @@ class PinchPico(Window):
         super().calibration(a)
         self.source_label.setText('PICO Space Pro')
         self.count.hide()
+        self.snapshot=None
+        self.record.pressed.connect(self.take_snapshot)
         self.progress.hide()
         self.abort.hide()
 
@@ -44,34 +45,40 @@ class PinchPico(Window):
         super().explain(k)
         self.msg.setText('')
 
+    def take_snapshot(self):
+        # Freeze on press. A cancelled click never commits the frame.
+        self.snapshot=None
+        if not self.relay.frames:return
+        stamp,row,_=self.relay.frames[-1]
+        if time.monotonic()-stamp<.15:
+            self.snapshot=(self.list.currentRow(),row.copy())
+
     def start(self):
         k=self.list.currentRow()
+        snapshot,self.snapshot=self.snapshot,None
         if k<0:return
         if k and '自然放松' not in self.rows:
             self.msg.setText('请先校准自然放松。')
             return
-        if not self.live():
-            self.msg.setText('面捕没有数据。')
-            return
-        now=time.monotonic()
-        recent=[(stamp,row) for stamp,row,_ in self.relay.capture_history if now-stamp<=.6]
-        frames=[(stamp,{name:(stamp,value) for name,value in row.items()}) for stamp,row in recent]
-        if len(frames)<15:
-            self.msg.setText('采样不足，请保持表情后再次点击。')
+        if not snapshot or snapshot[0]!=k:
+            self.msg.setText('按下时没有新数据，原校准已保留。请重试。')
             return
         pose=self.poses[k]
-        weights,score,n,dropped=analyze(pose,frames)
-        if score<65 or n<5 or dropped>len(frames)*.45:
-            self.msg.setText(f'样本不稳定（{score}/100），旧记录已保留。请保持表情后再次点击。')
+        weights=snapshot[1]
+        required=mapping.data['samples']['自然放松'].keys()
+        if not required<=weights.keys():
+            self.msg.setText('面捕通道不完整，原校准已保留。')
             return
         updated=dict(self.rows)
         updated[pose]=weights
+        try:
+            write(self.profile,[self.data[0],updated])
+        except OSError:
+            self.msg.setText('校准保存失败，原校准已保留。')
+            return
         self.data[1]=updated
-        write(self.profile,self.data)
-        write(self.settings_dir/'samples'/f'{pose}-{time.time_ns()}.json',
-              dict(pose=pose,frames=frames,score=score,weights=weights))
         self.refresh(k)
-        self.msg.setText(f'已校准 · 稳定度 {score}/100')
+        self.msg.setText('已保存当前帧')
         self.progress.hide()
         QApplication.beep()
 
@@ -106,11 +113,11 @@ class PinchPico(Window):
             self.rate_counts=r.samples,r.count
             self.rate_at=now
         row=r.row
-        port,avatar_id,types,full_face,_=r.endpoint
+        port,_,_,_,reason=r.endpoint
         if not self.live() or not row:
             state='面捕没有数据'
-        elif not avatar_id:
-            state='未连接 VRChat'
+        elif port is None:
+            state=reason
         elif not r.compatible:
             state='未检测到兼容的面部参数'
         elif not r.send:
@@ -118,6 +125,7 @@ class PinchPico(Window):
         else:
             state='已连接'
         self.status.setText(state)
+        self.status.setToolTip(reason if not port else r.status)
         self.graph.device='实时数据'
         point=None
         if self.live() and row:
@@ -130,7 +138,7 @@ class PinchPico(Window):
         b.addWidget(lab('快速上手','title'))
         for h,t in [('连接头显','在 PICO 互联中开启眼动和面捕，选择 VRCFT 兼容模式。保持 VRCFaceTracking 和其他面捕程序关闭。'),
                     ('连接 VRChat','启用 OSC 并加载兼容 VRCFaceTracking 的头像。Pinch 会按 OSCQuery 选择旧版参数、v2 参数或 Full Face 二进制协议。'),
-                    ('校准','已载入工程参考样本。摆好表情，点击一次即可立即校准。眼动和舌头沿用 PICO 原始数据。'),
+                    ('校准','已载入工程参考样本。摆好表情后按下校准，保存按下时的最新一帧。眼动和舌头沿用 PICO 原始数据。'),
                     ('龇牙与张嘴','露齿时让上下牙自然接触。张嘴一半时放松嘴唇。实时页会显示下巴开度和合齿状态。')]:
             b.addWidget(lab(h,'h'))
             text=lab(t,'dim')

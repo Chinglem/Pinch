@@ -12,6 +12,8 @@ https://github.com/CommunityToolkit/dotnet
 https://github.com/dotnet/runtime/tree/v10.0.1
 • Newtonsoft.Json 13.0.4，James Newton-King，MIT。见 licenses/Newtonsoft.Json.txt
 https://github.com/JamesNK/Newtonsoft.Json/tree/13.0.4
+• Sentry 6.0.0，Sentry，MIT。VRCFaceTracking.Core 的依赖，Pinch 未初始化遥测。见 licenses/Sentry.txt
+https://github.com/getsentry/sentry-dotnet/tree/6.0.0
 
 运行环境
 • Python 3.12，Python Software Foundation。见 licenses/Python.txt 和 https://www.python.org/

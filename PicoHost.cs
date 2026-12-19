@@ -15,6 +15,10 @@ class PicoHost {
         using var parent=Process.GetProcessById(int.Parse(args[0]));
         parent.EnableRaisingEvents=true;
         parent.Exited+=(_,_)=>Environment.Exit(0);
+        if (args.Length > 1 && args[1] == "--oscquery") {
+            new VrcConnection().RunAsync().GetAwaiter().GetResult();
+            return;
+        }
         var mod=new SpaceBridge {Logger=NullLogger.Instance, Status=ModuleState.Active};
         using var writer=new BinaryWriter(Console.OpenStandardOutput());
         Console.SetOut(Console.Error);
