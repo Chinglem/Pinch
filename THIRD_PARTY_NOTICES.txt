@@ -1,0 +1,23 @@
+Pinch · PICO Space Pro | 作者 Shen
+第三方软件声明
+
+以下许可仅适用于对应组件。Pinch 原创部分采用 MIT 许可证，详见 LICENSE。项目与 PICO、VRChat 和 VRCFaceTracking 无官方隶属关系。
+
+外部依赖（构建时从本地安装目录读取）
+• VRCFaceTracking.Core 和 VRCFaceTracking.SDK，VRCFaceTracking 贡献者，Apache License 2.0。原库未修改，Pinch 通过独立宿主调用。见 licenses/VRCFaceTracking.txt
+https://github.com/benaclejames/VRCFaceTracking/tree/3d36379253d26961560d84acecd01d509aea467a
+• CommunityToolkit.Mvvm 8.4.0.1，.NET Foundation 及贡献者，MIT。见 licenses/CommunityToolkit.txt
+https://github.com/CommunityToolkit/dotnet
+• Microsoft.Extensions.Logging.Abstractions 和 Microsoft.Extensions.DependencyInjection.Abstractions 10.0.1，Microsoft Corporation，MIT。见 licenses/DotNet.txt 和 DotNet-Notices.txt
+https://github.com/dotnet/runtime/tree/v10.0.1
+• Newtonsoft.Json 13.0.4，James Newton-King，MIT。见 licenses/Newtonsoft.Json.txt
+https://github.com/JamesNK/Newtonsoft.Json/tree/13.0.4
+
+运行环境
+• Python 3.12，Python Software Foundation。见 licenses/Python.txt 和 https://www.python.org/
+• PySide6 Essentials、shiboken6 和 Qt 6.8.3，The Qt Company Ltd. 及贡献者。动态加载，可替换兼容版本。按 LGPL v3 使用，见 licenses/LGPL-3.0.txt 和 GPL-3.0.txt。相关许可允许修改这些库并为调试修改进行逆向工程。
+https://code.qt.io/cgit/pyside/pyside-setup.git/tree/?h=v6.8.3
+https://download.qt.io/archive/qt/6.8/6.8.3/
+• .NET 10 Runtime，见 https://github.com/dotnet/runtime
+• PICO 互联和 PICO Space Pro FT Module 由 PICO 提供，遵循官方条款。需从官方渠道单独获取 VRCFTPicoModule.dll。
+https://bytedance.larkoffice.com/wiki/T98GwHdHPizpxJkpRaWcJAkEnMc

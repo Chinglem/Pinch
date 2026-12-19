@@ -1,0 +1,390 @@
+import sys,ctypes,os,json,time
+from collections import deque
+from pathlib import Path
+from PySide6.QtCore import Qt,QTimer,QPointF,QRectF
+from PySide6.QtGui import QPainter,QColor,QPen,QFont,QIcon,QPainterPath,QLinearGradient,QPixmap
+from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QPushButton,QFrame,QVBoxLayout,QHBoxLayout,QStackedWidget,QSlider,QComboBox,QListWidget,QGridLayout,QMessageBox,QProgressBar,QSizePolicy,QButtonGroup)
+from capture import analyze,guides
+from pinch_osc import Relay,POSES,Calibration
+from quest_mapping import EXTRA
+ROOT=Path(__file__).resolve().parent
+HOME=Path(os.environ['LOCALAPPDATA'])/'FaceMotion'
+HOME.mkdir(parents=True,exist_ok=True)
+GROUPS=['张嘴','下巴左右','下巴前伸','嘴巴左右','微笑','嘴角下沉','露齿与咧嘴','嘟嘴','鼓腮','闭唇与抬唇','抬眉','皱眉','提颊与皱鼻','抿嘴与卷唇']
+def write(path,obj):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    tmp=path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(obj,ensure_ascii=False),'utf8')
+    tmp.replace(path)
+def read(path,default):
+    try:return json.loads(path.read_text('utf8'))
+    except (OSError,ValueError):return default
+STYLE="""
+QWidget{font:14px "Microsoft YaHei UI";color:#efefef;}
+QMessageBox,#main{background:#141414}
+QLabel{background:transparent}
+QLabel#title{font-size:23px;font-weight:700}
+QLabel#h{font-size:16px;font-weight:600}
+QLabel#dim{color:#aeaeae;font-size:13px}
+QLabel#mono{font: bold 13px "Segoe UI";color:#aaaaaa;letter-spacing:2px}
+QLabel#value{font:600 21px "Segoe UI";color:#fafafa}
+QLabel#live{background:#393939;color:#eeeeee;padding:6px 13px;border-radius:15px;font-size:13px}
+QFrame#card{background:#212121;border:1px solid #363636;border-radius:17px}
+QPushButton{border:0;background:#353535;border-radius:10px;padding:9px 17px;font-weight:500}
+QPushButton:hover{background:#484848}
+QPushButton#nav{color:#bebebe;background:transparent}
+QPushButton#nav:checked,QPushButton#primary{background:#ebebeb;color:#151515}
+QPushButton#nav:hover:!checked{background:#313131}
+QPushButton#primary:hover{background:#ffffff}
+QPushButton:disabled{color:#888888;background:#353535}
+QPushButton#text{color:#dddddd;background:transparent;padding:6px 8px}
+QPushButton#text:hover{background:#444444}
+QSlider{background:transparent}
+QComboBox{border:1px solid #505050;padding:8px 14px;background:#303030;border-radius:10px;min-width:152px}
+QComboBox QAbstractItemView{background:#262626;selection-background-color:#505050;selection-color:#ebebeb}
+QListWidget{border:0;background:transparent;outline:0}
+QListWidget::item{height:35px;padding-left:10px;border-radius:7px}
+QListWidget::item:selected{background:#494949;color:#ffffff}
+QProgressBar{background:#444444;border:none;border-radius:4px;max-height:8px}
+QProgressBar::chunk{border-radius:4px;background:#e0e0e0}
+"""
+def lab(t,kind=''):
+    w=QLabel(t);w.setObjectName(kind);return w
+def btn(t,fn,kind=''):
+    b=QPushButton(t);b.setObjectName(kind);b.clicked.connect(lambda checked=False:fn());b.setCursor(Qt.PointingHandCursor);return b
+PROFILE_FILE=HOME/'PinchCalibration.json'
+def load_calibration():
+    data=read(PROFILE_FILE,None)
+    if isinstance(data,list) and len(data)==2 and all(isinstance(v,dict) for v in data):
+        return data
+    defaults=read(ROOT/'calibration.json',[{},{}])
+    reference=defaults[0] if isinstance(defaults,list) and defaults and isinstance(defaults[0],dict) else {}
+    data=[reference,{}]
+    write(PROFILE_FILE,data)
+    return data
+def layout(parent=None,h=False,pad=0,gap=12):
+    a=(QHBoxLayout if h else QVBoxLayout)(parent);a.setContentsMargins(pad,pad,pad,pad);a.setSpacing(gap);return a
+def line(*widgets):
+    a=layout(h=True)
+    for w in widgets:
+        if w is None:a.addStretch()
+        else:a.addWidget(w)
+    return a
+def card(parent,pad=20):
+    w=QFrame();w.setObjectName('card');parent.addWidget(w);return layout(w,pad=pad)
+class Toggle(QPushButton):
+    def __init__(self,title,small=False):
+        super().__init__();self.setAccessibleName(title);self.setCheckable(True);self.setChecked(True)
+        self.setFixedSize(36 if small else 46,20 if small else 26);self.setCursor(Qt.PointingHandCursor)
+    def paintEvent(self,e):
+        p=QPainter(self);p.setRenderHint(QPainter.Antialiasing);p.setPen(Qt.NoPen)
+        h=self.height();p.setBrush(QColor('#dfdfdf' if self.isChecked() else '#555555'));p.drawRoundedRect(self.rect(),h/2,h/2)
+        p.setBrush(QColor('#181818' if self.isChecked() else '#eeeeee'));p.drawEllipse(self.width()-h+3 if self.isChecked() else 3,3,h-6,h-6)
+        if self.hasFocus():p.setPen(QPen(QColor('#ffffff'),1));p.setBrush(Qt.NoBrush);p.drawRoundedRect(self.rect().adjusted(1,1,-1,-1),h/2,h/2)
+class LineSlider(QSlider):
+    def paintEvent(self,event):
+        p=QPainter(self);p.setRenderHint(QPainter.Antialiasing)
+        left=8;right=max(left+1,self.width()-8);y=self.height()/2
+        fraction=(self.sliderPosition()-self.minimum())/max(1,self.maximum()-self.minimum())
+        x=left+(right-left)*fraction
+        p.setPen(QPen(QColor('#d0d0d0' if self.isEnabled() else '#777777'),4,Qt.SolidLine,Qt.RoundCap))
+        p.drawLine(QPointF(left,y),QPointF(x,y))
+        p.setPen(QPen(QColor('#bdbdbd' if self.isEnabled() else '#777777'),2))
+        p.setBrush(QColor('#eeeeee' if self.isEnabled() else '#444444'))
+        p.drawEllipse(QPointF(x,y),6,6)
+        p.end()
+def slider(title,value,number):
+    s=LineSlider(Qt.Horizontal);s.setAccessibleName(title);s.setRange(0,100);s.setFixedHeight(22)
+    s.valueChanged.connect(lambda v:number.setText(str(v)+'%'));s.setValue(value);number.setText(str(value)+'%')
+    return s
+class Graph(QWidget):
+    def __init__(self):
+        super().__init__();self.setMinimumHeight(166);self.setMaximumHeight(234)
+        self.points=deque([None]*144,maxlen=144);self.rate=(0,0);self.device='VRCFT face data'
+    def paintEvent(self,e):
+        p=QPainter(self);p.setRenderHint(QPainter.Antialiasing)
+        w=self.width();h=self.height()
+        p.setPen(Qt.NoPen);p.setBrush(QColor('#0d0d0d'));p.drawRoundedRect(self.rect(),18,18)
+        def text(x,y,t,color,size,bold=False):
+            p.setPen(QColor(color));f=QFont('Microsoft YaHei UI');f.setPixelSize(size);f.setBold(bold);p.setFont(f);p.drawText(x,y,t)
+        text(24,35,self.device,'#f5f5f5',18,True)
+        text(w-232,33,'采样   %d Hz     输出   %d Hz'%self.rate,'#bfbfbf',13)
+        text(25,h-19,'━   嘴部开合','#ffffff',12);text(133,h-19,'┄   嘴角上扬','#aaaaaa',12)
+        for i in range(4):
+            y=56+(h-104)*i/3;p.setPen(QPen(QColor('#303030'),1));p.drawLine(24,int(y),w-24,int(y))
+        for j,color in enumerate(('#ffffff','#aaaaaa')):
+            path=QPainterPath();new=True
+            for i,values in enumerate(self.points):
+                if values is None:new=True;continue
+                x=24+(w-48)*i/(self.points.maxlen-1);y=h-48-(h-104)*min(1,max(0,values[j]))
+                if new:path.moveTo(x,y)
+                else:path.lineTo(x,y)
+                new=False
+            p.setPen(QPen(QColor(color),2.1,Qt.DashLine if j else Qt.SolidLine));p.setBrush(Qt.NoBrush);p.drawPath(path)
+            if not new:p.setBrush(QColor(color));p.drawEllipse(QPointF(x,y),3,3)
+        p.end()
+class ExpressionSketch(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.pose='自然放松'
+        self.setMinimumHeight(154)
+        self.setMaximumHeight(166)
+        self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
+    def set_pose(self,pose):
+        self.pose=pose
+        self.update()
+    def paintEvent(self,event):
+        p=QPainter(self);p.setRenderHint(QPainter.Antialiasing)
+        w,h=self.width(),self.height()
+        p.setPen(QPen(QColor('#777777'),1,Qt.DashLine))
+        p.drawRoundedRect(1,1,w-2,h-2,12,12)
+        scale=min((w-32)/160,(h-22)/190)
+        p.save();p.translate(w/2,h/2-7);p.scale(scale,scale)
+        ink=QColor('#d4d4d4');soft=QColor('#aaaaaa');dark=QColor('#242424')
+        def pen(color=ink,width=2):
+            p.setPen(QPen(color,width,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+        face=QPainterPath();face.moveTo(0,-80)
+        face.cubicTo(-48,-78,-66,-48,-62,-8)
+        face.cubicTo(-60,34,-42,70,0,82)
+        face.cubicTo(42,70,60,34,62,-8)
+        face.cubicTo(66,-48,48,-78,0,-80)
+        pen();p.drawPath(face)
+        raised=self.pose=='抬眉';frown=self.pose=='皱眉'
+        for side in (-1,1):
+            x=side*27
+            brow=QPainterPath();brow.moveTo(x-14,-39)
+            brow.cubicTo(x-5,-(49 if raised else 43),x+5,-(49 if raised else 43),x+14,-39)
+            if frown:
+                brow=QPainterPath();brow.moveTo(x-14,-43);brow.lineTo(x+14,-37)
+            pen(soft,2.5);p.drawPath(brow)
+            eye=QPainterPath();eye.moveTo(x-14,-22)
+            eye.cubicTo(x-7,-31,x+7,-31,x+14,-22)
+            eye.cubicTo(x+7,-13,x-7,-13,x-14,-22)
+            pen();p.drawPath(eye)
+            p.setPen(Qt.NoPen);p.setBrush(soft);p.drawEllipse(QPointF(x,-22),3,3)
+        nose=QPainterPath();nose.moveTo(-4,-8);nose.cubicTo(-8,5,-9,11,-3,12)
+        nose.cubicTo(0,14,3,14,5,11)
+        pen(soft,1.8);p.drawPath(nose)
+        key=self.pose
+        mx=0;my=43
+        if '向左' in key:mx=-14
+        elif '向右' in key:mx=14
+        elif key=='整张嘴下移':my+=8
+        p.save();p.translate(mx,my)
+        smile=key in ('轻微微笑','咧嘴笑','大笑')
+        if key=='嘟嘴':
+            p.setPen(QPen(ink,2));p.setBrush(dark);p.drawEllipse(QRectF(-8,-6,16,13))
+        elif key.startswith('张嘴') or key=='大笑':
+            tall=19 if key in ('张嘴到底','大笑') else 11
+            p.setPen(QPen(ink,2));p.setBrush(dark);p.drawEllipse(QRectF(-17,-6,34,tall))
+            teeth=QPainterPath();teeth.moveTo(-12,-1);teeth.quadTo(0,2,12,-1)
+            pen(soft,1.5);p.drawPath(teeth)
+        elif key in ('咧嘴笑','露齿') or key.startswith('呲牙'):
+            mouth=QPainterPath();mouth.moveTo(-24,-3)
+            mouth.cubicTo(-12,1,12,1,24,-3)
+            mouth.cubicTo(21,12,12,14,0,14)
+            mouth.cubicTo(-12,14,-21,12,-24,-3)
+            p.setPen(QPen(ink,2));p.setBrush(dark);p.drawPath(mouth)
+            p.setPen(QPen(soft,1.5));p.drawLine(-19,2,19,2);p.drawLine(-12,3,-12,9);p.drawLine(0,3,0,11);p.drawLine(12,3,12,9)
+        else:
+            mouth=QPainterPath();mouth.moveTo(-22,0)
+            if key=='嘴角下沉':mouth.cubicTo(-11,1,11,1,22,0);mouth.cubicTo(13,12,-13,12,-22,0)
+            elif key=='鼓腮':mouth.cubicTo(-10,9,10,9,22,0)
+            elif key in ('轻微微笑','自然放松'):mouth.cubicTo(-11,(14 if smile else 6),11,(14 if smile else 6),22,0)
+            elif key=='抿嘴':mouth.cubicTo(-10,3,10,3,22,0)
+            else:mouth.cubicTo(-10,7,10,7,22,0)
+            pen();p.drawPath(mouth)
+        p.restore()
+        if key=='缩脸颊':
+            for x in (-1,1):
+                pen(soft,2);p.drawLine(x*49,26,x*31,26)
+                p.drawLine(x*31,26,x*37,20);p.drawLine(x*31,26,x*37,32)
+        if key=='鼓腮':
+            for x in (-1,1):
+                cheek=QPainterPath();cheek.moveTo(x*39,23);cheek.cubicTo(x*47,18,x*51,19,x*54,25)
+                pen(soft,1.6);p.drawPath(cheek)
+        p.restore()
+        p.end()
+
+class Window(QWidget):
+    poses=POSES
+    settings_dir=HOME
+    profile=PROFILE_FILE
+    load_data=staticmethod(load_calibration)
+    interp_hint='关闭时跟随 VRCFT 原生频率'
+    no_signal='没有收到 VRCFT 面捕数据，请检查 OSC 目标端口及头像 FullFaceTracking 状态。'
+
+    def __init__(self,relay):
+        super().__init__();self.relay=relay;self.setObjectName('main');self.setWindowTitle('Pinch')
+        self.setWindowIcon(QIcon(str(ROOT/'pinch.ico')));self.setFixedSize(810,688)
+        self.job=None;self.cfg=read(self.settings_dir/'settings.json',{});self.groups=[];self.data=self.load_data();self.rows=self.data[1]
+        self.rate_at=time.monotonic();self.rate_counts=(0,0)
+        a=layout(self,pad=24,gap=15)
+        icon=lab('');icon.setPixmap(self.windowIcon().pixmap(42,42))
+        self.status=lab('等待连接','live')
+        a.addLayout(line(icon,lab('Pinch','title'),lab('by Shen','dim'),None,self.status))
+        self.stack=QStackedWidget();self.nav=QButtonGroup(self);row=layout(h=True,gap=4)
+        for i,name in enumerate(['实时','高级设置','校准','使用说明']):
+            b=btn(name,lambda k=i:self.page(k),'nav');b.setCheckable(True);self.nav.addButton(b,i);row.addWidget(b)
+        row.addStretch();a.addLayout(row);a.addWidget(self.stack,1)
+        for fn in [self.home,self.advanced,self.calibration,self.help]:
+            w=QWidget();self.stack.addWidget(w);fn(layout(w,gap=14))
+        self.page(0);self.refresh(0)
+        self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(50)
+    def page(self,k):
+        if self.job and k!=2:self.cancel()
+        self.stack.setCurrentIndex(k);self.nav.button(k).setChecked(True)
+    def home(self,a):
+        self.graph=Graph();a.addWidget(self.graph,1)
+        panel=card(a);self.power=Toggle('启用校准');self.power.setChecked(self.cfg.get('enabled',True))
+        panel.addLayout(line(lab('启用校准','h'),None,self.power))
+        num=lab('','value');self.master=slider('校准强度',self.cfg.get('strength',92),num)
+        panel.addLayout(line(lab('校准强度'),None,num));panel.addWidget(self.master)
+        self.interp=Toggle('插帧')
+        self.interp.setChecked(self.cfg.get('interpolate',True))
+        panel.addLayout(line(lab('插帧'),None,self.interp))
+        self.caption=lab('','dim')
+        a.addLayout(line(self.caption,None,btn('打开校准',lambda:self.page(2),'primary')))
+    def advanced(self,a):
+        a.addLayout(line(lab('分项校准','h'),None,btn('恢复默认',self.defaults,'text')))
+        grid=QGridLayout();grid.setSpacing(14);a.addLayout(grid,1)
+        for col in range(2):
+            w=QFrame();w.setObjectName('card');grid.addWidget(w,0,col);box=layout(w,pad=16,gap=6)
+            for j in range(7):
+                name=GROUPS[col*7+j];toggle=Toggle(name,True);num=lab('','dim');num.setFixedWidth(44)
+                s=slider(name,100,num);s.setMinimumWidth(90)
+                t=lab(name);t.setFixedWidth(90)
+                box.addLayout(line(toggle,t,s,num))
+                toggle.toggled.connect(s.setEnabled)
+                self.groups.append((toggle,s))
+                enabled,value=self.cfg.get('groups',{}).get(name,[True,100])
+                toggle.setChecked(enabled);s.setValue(value)
+    def defaults(self):
+        for t,s in self.groups:t.setChecked(True);s.setValue(100)
+    def calibration(self,a):
+        self.source_label=lab('输入：VRCFT 完整面捕 / OSC','dim')
+        self.count=lab('','dim')
+        a.addLayout(line(self.source_label,self.count,None,btn('恢复初始档案',self.restore,'text')))
+        row=layout(h=True,gap=14);a.addLayout(row,1)
+        left=card(row,10);self.list=QListWidget();self.list.setFixedWidth(213);left.addWidget(self.list)
+        self.list.currentRowChanged.connect(self.explain)
+        right=card(row,24);self.step=lab('','mono');self.heading=lab('','title');self.guide=lab('');self.guide.setWordWrap(True)
+        self.msg=lab('','dim');self.msg.setWordWrap(True)
+        self.sketch=ExpressionSketch()
+        self.progress=QProgressBar();self.progress.setTextVisible(False);self.progress.setValue(0)
+        self.record=btn('立即校准',self.start,'primary');self.abort=btn('取消',self.cancel)
+        self.abort.hide()
+        for x in (self.heading,self.sketch,self.guide):right.addWidget(x)
+        right.addStretch();right.addWidget(self.msg);right.addWidget(self.progress);right.addLayout(line(self.abort,self.record))
+    def refresh(self,k):
+        self.rows=self.data[1]
+        self.list.clear()
+        for p in self.poses:self.list.addItem(('✓    ' if p in self.rows else '○    ')+guides[p][0])
+        self.list.setCurrentRow(k)
+        n=sum(p in self.rows for p in self.poses)
+        self.count.setText(f'已校准 {n} / {len(self.poses)}')
+        self.caption.setText('VRCFT → Pinch → VRChat   /   Quest Pro 模板   /   '+self.count.text())
+        self.update_profile()
+    def update_profile(self):
+        self.curves=Calibration(*self.data)
+        self.configure()
+    def configure(self):
+        self.relay.configure(self.power.isChecked(),self.master.value()/100,self.curves,
+                             tuple(s.value()/100 if t.isChecked() else 0 for t,s in self.groups),
+                             self.interp.isChecked())
+    def explain(self,k):
+        if k<0:return
+        p=self.poses[k];name,t,_=guides[p]
+        self.heading.setText(name);self.guide.setText(t);self.sketch.set_pose(p)
+        self.msg.setText('已载入 Quest Pro 组合模板。保持动作，采集 2 秒。' if p in EXTRA else '摆好表情后按下校准，将立即采集 2 秒。');self.progress.setValue(0)
+        self.record.setText('重新校准' if p in self.rows else '立即校准')
+    def restore(self):
+        if self.job:return
+        if QMessageBox.question(self,'恢复初始档案','清除当前校准样本并恢复内置参考档案？')!=QMessageBox.Yes:return
+        defaults=read(ROOT/'calibration.json',[{},{}])
+        self.data=[defaults[0] if isinstance(defaults,list) and defaults else {},{}]
+        write(self.profile,self.data)
+        self.refresh(0)
+    def lock(self,v):
+        self.list.setDisabled(v);self.source_label.setDisabled(v);self.record.setDisabled(v);self.abort.setVisible(v)
+    def start(self):
+        k=self.list.currentRow()
+        if k and '自然放松' not in self.rows:self.msg.setText('请先录制自然放松。');return
+        if not self.live():self.msg.setText(self.no_signal);return
+        self.job=[k,time.monotonic(),[]];self.lock(True)
+        self.msg.setText('正在采集表情…');self.progress.setValue(0)
+    def cancel(self,msg='已取消'):
+        self.job=None;self.lock(False);self.msg.setText(msg);self.progress.setValue(0)
+    def capture(self):
+        k,start,frames=self.job;now=time.monotonic();p=self.poses[k]
+        if not self.live():self.cancel('面捕数据中断，原记录已保留。');return
+        latest=self.relay.latest.copy()
+        row={key:(stamp,value) for key,(stamp,value) in latest.items() if now-stamp<.15}
+        frames.append((now,row))
+        elapsed=now-start
+        self.progress.setValue(min(100,int(elapsed*50)))
+        self.msg.setText(f'正在采集   {max(0,2-elapsed):.1f} 秒')
+        if elapsed<2:return
+        weights,score,n,dropped=analyze(p,frames)
+        if score<65 or n<5 or dropped>len(frames)*.45 or len(frames)<15:
+            self.cancel(f'样本不稳定（{score}/100），旧记录已保留，请重录。');return
+        updated=dict(self.rows);updated[p]=weights
+        self.data[1]=updated
+        write(self.profile,self.data)
+        write(self.settings_dir/'samples'/f'{p}-{time.time_ns()}.json',dict(pose=p,frames=frames,score=score,weights=weights))
+        self.job=None;self.lock(False);self.refresh(k);self.msg.setText(f'已保存 · 稳定度 {score}/100 · {len(weights)} 通道');self.progress.setValue(100);QApplication.beep()
+    def help(self,a):
+        b=card(a,26);b.addWidget(lab('快速上手','title'))
+        for h,t in [('配置 VRCFT','打开 VRCFT 设置中的 OSC Send，将目标地址设为 127.0.0.1、端口设为 9010。VRCFT 会在头像报告 FullFaceTracking 时发送完整二进制面捕流；否则 Pinch 仍可接收普通表情 OSC。'),('连接 VRChat','启动 Pinch，再启动 VRChat 并启用 OSC。Pinch 会将解码、映射后的表情转发到 VRChat 的 9000 端口。若启用了旧版 SpaceBridge，请在 VRCFT 模块管理中停用它。'),('校准','进入「校准」，从自然放松开始。先采集自然放松，再按线稿和文字提示逐项保持动作。校准资料保存在本机。'),('调整','校准强度控制整体效果。高级设置可单独调整各类表情。开启插帧后以 100 Hz 输出，关闭时跟随 VRCFT 原生频率。')]:
+            b.addWidget(lab(h,'h'));l=lab(t,'dim');l.setWordWrap(True);b.addWidget(l)
+        b.addStretch()
+        a.addLayout(line(btn('打开校准目录',lambda:os.startfile(HOME)),None,lab('PINCH   /   1.0','mono')))
+    def live(self):
+        return bool(self.relay.last_packet and time.monotonic()-self.relay.last_packet<.4)
+    def tick(self):
+        self.configure()
+        self.update_graph()
+        self.finish_tick()
+    def update_graph(self):
+        online=self.live()
+        source=getattr(self.relay,'mode','') if online else ''
+        self.graph.device='VRCFT · '+(source or '等待面捕')
+        self.source_label.setText('输入：'+(source or '等待 VRCFT')+'   /   Quest Pro 模板')
+        status='等待 VRCFT OSC' if not online else '校准并转发' if self.power.isChecked() and self.master.value()>0 and self.curves else 'OSC 原样转发'
+        self.status.setText('●   '+('数据异常' if self.relay.error and online else status));self.status.setToolTip(self.relay.error)
+        now=time.monotonic();dt=now-self.rate_at
+        if dt>=1:
+            self.graph.rate=(round((self.relay.count-self.rate_counts[0])/dt),
+                             round((self.relay.sent-self.rate_counts[1])/dt))
+            self.rate_counts=(self.relay.count,self.relay.sent);self.rate_at=now
+        v=None
+        if online:
+            current={key.rsplit('/',1)[-1]:value for key,value in getattr(self.relay,'output_values',{}).items()}
+            jaw=current.get('JawOpen',current.get('JawDrop',0))
+            smile=max([current.get(k,0) for k in ('MouthCornerPullLeft','MouthCornerPullRight','SmileFrownLeft','SmileFrownRight')]+[0])
+            v=(jaw,smile)
+        self.graph.points.append(v);self.graph.update()
+    def finish_tick(self):
+        if self.job:
+            try:self.capture()
+            except Exception as ex:self.cancel(str(ex))
+        cfg=dict(enabled=self.power.isChecked(),strength=self.master.value(),interpolate=self.interp.isChecked(),groups={k:[t.isChecked(),s.value()] for k,(t,s) in zip(GROUPS,self.groups)})
+        if cfg!=self.cfg:
+            try:write(self.settings_dir/'settings.json',cfg);self.cfg=cfg
+            except OSError:self.status.setText('设置保存失败')
+def main():
+    app=QApplication(sys.argv);app.setStyle('Fusion');app.setStyleSheet(STYLE)
+    lib=ctypes.WinDLL('kernel32',use_last_error=True);lib.CreateMutexW.restype=ctypes.c_void_p
+    mutex=lib.CreateMutexW(None,False,'PinchOSCRelayV1')
+    if not mutex or ctypes.get_last_error()==183:
+        QMessageBox.information(None,'Pinch','输出程序已运行。请先退出已有窗口。');return
+    relay=None
+    try:
+        relay=Relay()
+        win=Window(relay);win.show();app.exec()
+    except OSError as e:
+        QMessageBox.critical(None,'Pinch',f'无法启动 OSC 中继（端口 9010 可能正在使用）。\n{e}')
+    finally:
+        if relay:relay.close()
+if __name__=='__main__':main()

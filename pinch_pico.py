@@ -1,0 +1,167 @@
+"""Pinch UI with direct Space Pro tracking."""
+import sys, os, ctypes, time
+from pathlib import Path
+from pinch import Window, QApplication, QMessageBox, STYLE, btn, lab, card, line, read, write, POSES
+from pico_solo import Session, LOCAL
+import output_vrcft as mapping
+from capture import analyze
+
+class Direct(Session):
+    @property
+    def latest(self):
+        if not self.frames:return {}
+        stamp,row,_=self.frames[-1]
+        return {k:(stamp,v) for k,v in row.items()}
+
+class PinchPico(Window):
+    settings_dir=LOCAL
+    profile=LOCAL/'space-pro.json'
+    poses=[p for p in POSES if p in mapping.data['samples'] or p=='嘴角下沉']
+    interp_hint='平滑相邻采样之间的表情变化'
+    no_signal='请在 PICO 互联开启面捕并连接头显。'
+
+    def load_data(self):
+        return read(self.profile,[{},mapping.data['samples'].copy()])
+
+    def home(self,a):
+        super().home(a)
+        self.graph.device='实时数据'
+        self.pause=btn('暂停输出',self.toggle)
+        a.itemAt(a.count()-1).layout().insertWidget(2,self.pause)
+
+    def toggle(self):
+        self.relay.send=not self.relay.send
+        self.pause.setText('暂停输出' if self.relay.send else '继续输出')
+
+    def calibration(self,a):
+        super().calibration(a)
+        self.source_label.setText('PICO Space Pro')
+        self.count.hide()
+        self.progress.hide()
+        self.abort.hide()
+
+    def explain(self,k):
+        super().explain(k)
+        self.msg.setText('')
+
+    def start(self):
+        k=self.list.currentRow()
+        if k<0:return
+        if k and '自然放松' not in self.rows:
+            self.msg.setText('请先校准自然放松。')
+            return
+        if not self.live():
+            self.msg.setText('面捕没有数据。')
+            return
+        now=time.monotonic()
+        recent=[(stamp,row) for stamp,row,_ in self.relay.capture_history if now-stamp<=.6]
+        frames=[(stamp,{name:(stamp,value) for name,value in row.items()}) for stamp,row in recent]
+        if len(frames)<15:
+            self.msg.setText('采样不足，请保持表情后再次点击。')
+            return
+        pose=self.poses[k]
+        weights,score,n,dropped=analyze(pose,frames)
+        if score<65 or n<5 or dropped>len(frames)*.45:
+            self.msg.setText(f'样本不稳定（{score}/100），旧记录已保留。请保持表情后再次点击。')
+            return
+        updated=dict(self.rows)
+        updated[pose]=weights
+        self.data[1]=updated
+        write(self.profile,self.data)
+        write(self.settings_dir/'samples'/f'{pose}-{time.time_ns()}.json',
+              dict(pose=pose,frames=frames,score=score,weights=weights))
+        self.refresh(k)
+        self.msg.setText(f'已校准 · 稳定度 {score}/100')
+        self.progress.hide()
+        QApplication.beep()
+
+    def restore(self):
+        if self.job:return
+        if QMessageBox.question(self,'恢复初始档案','用工程内的 PICO 样本替换当前校准？')!=QMessageBox.Yes:return
+        self.data=[{},mapping.data['samples'].copy()]
+        write(self.profile,self.data)
+        self.refresh(0)
+
+    def update_profile(self):
+        model=mapping.Mapper(mapping.data['reference'],self.rows)
+        mapping.mapper=model
+        mapping.teeth_contact=model.contact
+        self.caption.setText('VRChat')
+        self.configure()
+
+    def configure(self):
+        self.relay.settings=(self.power.isChecked(),self.master.value()/100,self.interp.isChecked(),0.)
+        groups=tuple(s.value()/100 if t.isChecked() else 0 for t,s in self.groups)
+        if groups!=self.relay.groups:self.relay.configure_groups(groups)
+
+    def live(self):
+        return bool(self.relay.frames and time.monotonic()-self.relay.frames[-1][0]<.15)
+
+    def update_graph(self):
+        r=self.relay
+        now=time.monotonic()
+        dt=now-self.rate_at
+        if dt>=1:
+            self.graph.rate=tuple(round((v-old)/dt) for v,old in zip((r.samples,r.count),self.rate_counts))
+            self.rate_counts=r.samples,r.count
+            self.rate_at=now
+        row=r.row
+        port,avatar_id,types,full_face,_=r.endpoint
+        if not self.live() or not row:
+            state='面捕没有数据'
+        elif not avatar_id:
+            state='未连接 VRChat'
+        elif not r.compatible:
+            state='未检测到兼容的面部参数'
+        elif not r.send:
+            state='已暂停'
+        else:
+            state='已连接'
+        self.status.setText(state)
+        self.graph.device='实时数据'
+        point=None
+        if self.live() and row:
+            point=row.get('JawOpen',0),max(row.get('MouthCornerPull'+side,0) for side in ('Left','Right'))
+        self.graph.points.append(point)
+        self.graph.update()
+
+    def help(self,a):
+        b=card(a,26)
+        b.addWidget(lab('快速上手','title'))
+        for h,t in [('连接头显','在 PICO 互联中开启眼动和面捕，选择 VRCFT 兼容模式。保持 VRCFaceTracking 和其他面捕程序关闭。'),
+                    ('连接 VRChat','启用 OSC 并加载兼容 VRCFaceTracking 的头像。Pinch 会按 OSCQuery 选择旧版参数、v2 参数或 Full Face 二进制协议。'),
+                    ('校准','已载入工程参考样本。摆好表情，点击一次即可立即校准。眼动和舌头沿用 PICO 原始数据。'),
+                    ('龇牙与张嘴','露齿时让上下牙自然接触。张嘴一半时放松嘴唇。实时页会显示下巴开度和合齿状态。')]:
+            b.addWidget(lab(h,'h'))
+            text=lab(t,'dim')
+            text.setWordWrap(True)
+            b.addWidget(text)
+        b.addStretch()
+        root=Path(__file__).resolve().parent
+        a.addLayout(line(lab('Pinch  ·  作者 Shen','h'),None,
+                         btn('第三方许可',lambda:os.startfile(root/'THIRD_PARTY_NOTICES.txt')),
+                         btn('许可原文',lambda:os.startfile(root/'licenses')),
+                         btn('校准目录',lambda:os.startfile(LOCAL))))
+
+def main():
+    app=QApplication(sys.argv)
+    app.setStyle('Fusion')
+    app.setStyleSheet(STYLE)
+    lib=ctypes.WinDLL('kernel32',use_last_error=True)
+    lib.CreateMutexW.restype=ctypes.c_void_p
+    lock=lib.CreateMutexW(None,False,'PicoSoloAppV1')
+    if not lock or ctypes.get_last_error()==183:
+        QMessageBox.information(None,'Pinch','PICO 面捕已在运行。')
+        return
+    try:
+        relay=Direct()
+    except OSError as e:
+        QMessageBox.critical(None,'Pinch',str(e))
+        return
+    try:
+        win=PinchPico(relay)
+        win.show()
+        app.exec()
+    finally:relay.close()
+
+if __name__=='__main__':main()

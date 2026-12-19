@@ -1,0 +1,174 @@
+import math,struct,time
+from template_map import Mapper
+from headset import names
+from standard_template import ramp,standard,load_samples,TeethHold
+reference=standard['poses'].copy()
+unhappy=reference['自然放松'].copy()
+for side in 'LR':
+    unhappy['LipCornerDepressor'+side]=.58
+    unhappy['LowerLipDepressor'+side]=.08
+reference['嘴角下沉']=unhappy
+data=dict(reference=reference,samples=load_samples('PICOSpacePro'))
+mapper=Mapper(data['reference'],data['samples'])
+teeth_contact=mapper.contact
+def smile_weight(row):
+    # Measure both corners relative to the user's relaxed face and grin.
+    def corners(r):return (r['MouthSmile_L']+r['MouthSmile_R'])/2
+    base=corners(mapper.src)
+    span=max(.16,corners(mapper.samples['咧嘴笑'])-base)
+    return ramp((corners(row)-base)/span,.16,.62)*(1-ramp(row['TongueOut'],.04,.2))
+
+def independent(row,mix,continuous=False):
+    w,_=mapper.predict(row,apply_contact=False)
+    src=mapper.src
+    def unit(x):return min(1,max(0,x))
+    jaw=unit((row['JawOpen']-src['JawOpen'])/max(.2,mapper.samples['张嘴到底']['JawOpen']-src['JawOpen']))
+    tongue=unit((row['TongueOut']-src['TongueOut'])/.98)
+    # Keep continuous jaw motion even when a tongue pose dominates the template.
+    # Horizontal motion is independent of the pose classifier, even at 100% mix.
+    def lateral(prefix,dead,leftspan,rightspan):
+        def diff(d):return d[prefix+'Right']-d[prefix+'Left']
+        x=diff(row)-diff(src)
+        return math.copysign(unit((abs(x)-dead)/((rightspan if x>0 else leftspan)-dead)),x)
+    j=lateral('Jaw',.045,.55,.42)
+    m=lateral('Mouth',.07,.69,.78)
+    side=unit((max(abs(j),abs(m))-.11)/.32)
+    w['JawSidewaysLeft'],w['JawSidewaysRight']=max(-j,0),max(j,0)
+    w['MouthLeft'],w['MouthRight']=max(-m,0),max(m,0)
+    influence=mix*(1-tongue)*(1-side)
+    for suffix in 'LR':
+        smile=unit((row['MouthSmile_'+suffix]-src['MouthSmile_'+suffix]-.018)/.36)
+        for key in ('LipCornerPuller','Dimpler','CheekRaiser','UpperLipRaiser'):
+            name=key+suffix
+            if name in w:
+                w[name]=w[name]*(1-side)+side*min(w[name],smile)
+
+    w['TongueOut']=row['TongueOut'] # for diagnostics only; the bridge ignores this slot
+    w['JawDrop']=jaw+(w['JawDrop']-jaw)*influence
+    if continuous:
+        # Keep the jaw independent of changes in the nearest smile pose.
+        grin=smile_weight(row)
+        start=src['JawOpen']+min(.085,max(0,mapper.samples['咧嘴笑']['JawOpen']-src['JawOpen']))
+        span=max(.25,mapper.samples['张嘴到底']['JawOpen']-start)
+        opening=unit((row['JawOpen']-start)/span)
+        w['JawDrop']+=grin*(opening**1.55-w['JawDrop'])
+        w['_grin']=grin
+    thrust=unit(row['JawForward']-src['JawForward'])
+    w['JawThrust']=thrust+(w['JawThrust']-thrust)*influence
+    closed=unit((row['MouthClose']-src['MouthClose']-.06)/.42)
+    w['LipsToward']=(closed+(w['LipsToward']-closed)*mix*(1-side))*(1-tongue)*(1-side*jaw)
+    jaw_before_contact=w['JawDrop']
+    teeth_contact.apply(row,w)
+    if continuous:w['JawDrop']=jaw_before_contact
+    return w
+
+def center_cheeks(weights,boost):
+    if boost<=0:return weights
+    strength=(weights['CheekSuckL']+weights['CheekSuckR'])/(2*min(1.,boost))
+    t=max(0.,min(1.,(strength-.08)/.34))
+    if not t:return weights
+    out=weights.copy()
+    keep=1-t*t*(3-2*t)
+    for key in ('MouthLeft','MouthRight','JawSidewaysLeft','JawSidewaysRight'):
+        out[key]*=keep
+    return out
+
+def smooth(prev,target,dt):
+    if not prev or dt>.15:return target
+    result={}
+    for k,v in target.items():
+        diff=v-prev[k]
+        fast=k.startswith(('_contact','JawSideways','MouthLeft','MouthRight','JawDrop','LipsToward','Tongue'))
+        tau=(.012 if fast else .025)+(.034 if fast else .05)*max(0,1-abs(diff)/.13)
+        result[k]=prev[k]+diff*(1-math.exp(-max(.001,dt)/tau))
+    return result
+
+def between(a,b,t):
+    t=max(0.,min(1.,t))
+    return {k:v+(b[k]-v)*t for k,v in a.items()}
+
+def contact_weight(row):
+    from standard_template import ramp
+    c=teeth_contact
+    if not c.valid:return 0.
+    keys,rest,span=c.axes['jaw']
+    opening=(row[keys[0]]-rest)/span
+    # A sideways grin lifts the measured jaw baseline.
+    lateral=ramp(c.lateral(row),.08,.28)
+    lip=ramp(c(row,lip_only=True),.18,.77)
+    return lip*(1-ramp(opening,.33+.48*lateral,1.85+.38*lateral))
+
+def mapping_loop(src,mem,stop,get_settings,report,contact_state=None):
+    last_stamp=last_ack=acktime=last_source=0
+    start=deadline=time.perf_counter()
+    count=sent=read=0
+    prev=goal=None
+    old=last_settings=None
+    last_jaw=None
+    period=1/30
+    hold=TeethHold(teeth_contact)
+    while not stop.is_set():
+        now=time.perf_counter()
+        if now<deadline:
+            time.sleep(deadline-now)
+            continue
+        deadline+=.01
+        if deadline<=now:deadline=now+.01
+        settings=get_settings()
+        enabled,mix,insert,boost=settings
+        teeth_contact.suck_enabled=boost>0
+        try:
+            ack=struct.unpack_from('<q',mem,304)[0]
+            if ack and ack!=last_ack:
+                last_ack=ack;acktime=now;read+=1
+            if not enabled or not src.frames or time.monotonic()-src.frames[-1][0]>.15:
+                struct.pack_into('<q',mem,0,0)
+                prev=goal=old=None
+                last_jaw=None
+                hold.reset()
+                last_source=last_stamp=0
+                report[0]='使用原始输出' if not enabled else '等待 Space Pro 数据'
+            else:
+                stamp,row,_=src.frames[-1]
+                if row!=old or settings!=last_settings:
+                    if row!=old:count+=1
+                    dt=stamp-last_stamp
+                    if .015<dt<.065:period=.85*period+.15*dt
+                    if contact_state is None:
+                        target=hold.update(row,independent(row,mix),now)
+                    else:
+                        target=independent(row,mix,continuous=True)
+                        target['_contact']=contact_weight(row)
+                    for suffix in 'LR':
+                        key='CheekSuck'+suffix
+                        target[key]=min(1.,target[key]*boost)
+                    if goal is None:
+                        prev=goal=target
+                    else:
+                        # Start at the current point, even if the previous transition was cut short.
+                        prev=between(prev,goal,(now-last_source)/period) if insert else goal
+                        goal=smooth(goal,target,max(.01,dt))
+                    last_source=now;last_stamp=stamp;old=row;last_settings=settings
+                weights=between(prev,goal,(now-last_source)/period) if insert else goal
+                if contact_state is not None:
+                    # Limit opening speed after interpolation, without changing the next target.
+                    weights=weights.copy()
+                    if last_jaw is not None and weights['_grin']>0:
+                        dt=min(.02,now-last_jaw[0])
+                        limit=last_jaw[1]+dt*3.8
+                        weights['JawDrop']-=weights['_grin']*max(0.,weights['JawDrop']-limit)
+                    last_jaw=now,weights['JawDrop']
+                weights=center_cheeks(weights,boost)
+                if not boost:weights["CheekSuckL"]=weights["CheekSuckR"]=0.
+                if hold.engaged and weights["JawDrop"]<.015:weights["JawDrop"]=0.
+                struct.pack_into('<f',mem,320,mix)
+                mem[:296]=struct.pack('<qq70f',time.time_ns(),int(time.time()*1000),*[weights[k] for k in names])
+                if contact_state is not None:contact_state(weights['_contact'],now)
+                sent+=1
+                report[0]='VRCFT 已接收映射' if now-acktime<.35 else '等待 VRCFT 模块响应'
+            if now-start>=1:
+                dt=now-start
+                report[1]=f'变化样本 {count/dt:.0f} Hz    输出 {sent/dt:.0f} Hz    已观察回执 {read/dt:.0f} Hz'
+                start=now;count=read=sent=0
+        except Exception as e:
+            report[0]=str(e)[:75]
