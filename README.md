@@ -4,6 +4,10 @@
 
 Pinch 通过 PICO 互联读取眼动和面部表情，校准后通过 OSC 发送给 VRChat。启动 Pinch 时可以关闭 VRCFaceTracking 桌面程序。
 
+**[下载 Windows x64 便携版](https://github.com/Chinglem/Pinch/releases/latest)**　选择发布页中以 `Pinch-Shen-Portable` 开头的 ZIP，完整解压后双击 `Pinch.exe`。请保留旁边的 `_internal` 文件夹。无需另装 Python 或 .NET。
+
+便携版内置 Shen 的 23 项校准预设。已有个人校准优先，可在「校准」页单独重录动作，或使用「恢复初始档案」还原内置动作。
+
 - **嘴部校准**　分别校准露齿、张嘴、微笑和嘴角下垂。左右嘴角独立计算，张嘴时也能保留哭脸。
 - **实时调整**　查看采样和输出频率，调整整体或分项校准强度。开启插帧后，目标输出频率为 100 Hz，实际频率取决于设备和系统负载。
 - **头像适配**　通过 OSCQuery 识别旧版参数、v2 参数及 Full Face Tracking，按头像声明选择输出方式。
@@ -42,7 +46,7 @@ py -3.12 -m pip install -r requirements.txt
 
 1. 在 PICO 互联中开启眼动与面捕，选择 VRCFT 兼容模式。退出其他面捕输出程序。
 2. 在 VRChat 中启用 OSC，加载支持面捕的头像。确认 Pinch 右上角显示「已连接」。
-3. 在「校准」页先录「自然放松」，再校准常用动作。摆好表情后按下校准按钮，程序只取按下时最新的一帧。松开按钮后保存，拖出按钮再松开可取消。
+3. 可直接使用内置动作，也可在「校准」页先录「自然放松」，再单独录制所需动作。闭嘴和龇牙各有左右两项歪嘴校准。摆好表情后按下校准按钮，程序只取按下时最新的一帧。松开按钮后保存，拖出按钮再松开可取消。
 4. 要增强哭脸，轻合双唇，放松下巴，左右嘴角自然下垂，校准「不开心 · 嘴角下垂」。如果笑时嘴张得过大，可分别重录「咧嘴笑 · 露齿」和「张嘴大笑」。
 
 ![单帧校准嘴角下垂](docs/frown.png)
@@ -61,6 +65,8 @@ Pinch 通过 VRCFaceTracking.Core 在本机发现 VRChat，注册 OSCQuery 和 O
 ## 本地数据
 
 设置和校准保存在 `%LOCALAPPDATA%\PicoSolo`。采集期间 PICO 模块会向系统临时目录写入 `SpaceProRaw.csv`，Pinch 正常退出时会尝试清理。提交问题时请勿公开个人采样、校准文件或原始日志。
+
+便携版可通过 `templates/shen-preset.json` 加载作者预设，已有个人动作优先。源码版没有该文件时使用基础参考动作，缺少的动作可以自行录制。
 
 仓库中的 `headset_data/PICOSpacePro/` 只包含内置动作的设备名、动作名和参考权重。`templates/` 保存目标表情权重及映射配置。
 
@@ -86,4 +92,4 @@ py -3.12 -m PyInstaller Pinch.spec
 
 Copyright © 2026 Shen。Pinch 原创部分采用 [MIT 许可证](LICENSE)。第三方组件沿用各自的许可，详见[第三方声明](THIRD_PARTY_NOTICES.txt)和 [licenses](licenses/)。
 
-PICO 互联及官方模块由 PICO 提供，仓库不包含其二进制文件。分发自行构建的程序前，请核对所附第三方组件的分发条款。Pinch 与 PICO、VRChat 和 VRCFaceTracking 均无官方隶属关系。
+PICO 互联及官方模块由 PICO 提供，源码仓库不包含其二进制文件。便携版附带 PICO 模块，仍需安装 PICO 互联。分发自行构建的程序前，请核对所附第三方组件的分发条款。Pinch 与 PICO、VRChat 和 VRCFaceTracking 均无官方隶属关系。

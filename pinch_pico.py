@@ -15,15 +15,24 @@ class Direct(Session):
 class PinchPico(Window):
     settings_dir=LOCAL
     profile=LOCAL/'space-pro.json'
-    poses=[p for p in POSES if p in mapping.data['samples'] or p=='嘴角下沉']
+    poses=[p for p in POSES if p in mapping.reference]
+    default_strength=mapping.preset.get('strength',92)
+    default_groups=mapping.preset.get('groups',{})
     interp_hint='平滑相邻采样之间的表情变化'
     no_signal='请在 PICO 互联开启面捕并连接头显。'
 
     def load_data(self):
-        return read(self.profile,[{},mapping.data['samples'].copy()])
+        saved=read(self.profile,[{},{}])
+        rows=mapping.data['samples'].copy()
+        if isinstance(saved,list) and len(saved)==2 and isinstance(saved[1],dict):
+            for pose,weights in saved[1].items():
+                if pose in self.poses and isinstance(weights,dict) and rows['自然放松'].keys()<=weights.keys():
+                    rows[pose]=weights
+        return [{},rows]
 
     def home(self,a):
         super().home(a)
+        self.caption.hide()
         self.graph.device='实时数据'
         self.pause=btn('暂停输出',self.toggle)
         a.itemAt(a.count()-1).layout().insertWidget(2,self.pause)
@@ -34,7 +43,7 @@ class PinchPico(Window):
 
     def calibration(self,a):
         super().calibration(a)
-        self.source_label.setText('PICO Space Pro')
+        self.source_label.hide()
         self.count.hide()
         self.snapshot=None
         self.record.pressed.connect(self.take_snapshot)
@@ -84,16 +93,21 @@ class PinchPico(Window):
 
     def restore(self):
         if self.job:return
-        if QMessageBox.question(self,'恢复初始档案','用工程内的 PICO 样本替换当前校准？')!=QMessageBox.Yes:return
-        self.data=[{},mapping.data['samples'].copy()]
-        write(self.profile,self.data)
+        if QMessageBox.question(self,'恢复初始档案','用内置动作替换你的所有表情校准？')!=QMessageBox.Yes:return
+        defaults=[{},mapping.data['samples'].copy()]
+        try:
+            write(self.profile,defaults)
+        except OSError:
+            self.msg.setText('恢复失败，原校准已保留。')
+            return
+        self.data=defaults
         self.refresh(0)
 
     def update_profile(self):
         model=mapping.Mapper(mapping.data['reference'],self.rows)
         mapping.mapper=model
         mapping.teeth_contact=model.contact
-        self.caption.setText('VRChat')
+        self.caption.clear()
         self.configure()
 
     def configure(self):
@@ -138,7 +152,7 @@ class PinchPico(Window):
         b.addWidget(lab('快速上手','title'))
         for h,t in [('连接头显','在 PICO 互联中开启眼动和面捕，选择 VRCFT 兼容模式。保持 VRCFaceTracking 和其他面捕程序关闭。'),
                     ('连接 VRChat','启用 OSC 并加载兼容 VRCFaceTracking 的头像。Pinch 会按 OSCQuery 选择旧版参数、v2 参数或 Full Face 二进制协议。'),
-                    ('校准','已载入工程参考样本。摆好表情后按下校准，保存按下时的最新一帧。眼动和舌头沿用 PICO 原始数据。'),
+                    ('校准','可直接使用内置校准，也可以按动作单独重录。按下校准时取最新一帧，松开保存。「恢复初始档案」可还原内置动作。'),
                     ('龇牙与张嘴','露齿时让上下牙自然接触。张嘴一半时放松嘴唇。实时页会显示下巴开度和合齿状态。')]:
             b.addWidget(lab(h,'h'))
             text=lab(t,'dim')

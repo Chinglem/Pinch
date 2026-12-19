@@ -173,7 +173,11 @@ class ExpressionSketch(QWidget):
         elif key=='整张嘴下移':my+=8
         p.save();p.translate(mx,my)
         smile=key in ('轻微微笑','咧嘴笑','大笑')
-        if key=='嘟嘴':
+        if key in ('嘴向左','嘴向右'):
+            mouth=QPainterPath();mouth.moveTo(-20,0)
+            mouth.cubicTo(-10,2,10,2,20,0)
+            pen(ink,2.6);p.drawPath(mouth)
+        elif key=='嘟嘴':
             p.setPen(QPen(ink,2));p.setBrush(dark);p.drawEllipse(QRectF(-8,-6,16,13))
         elif key.startswith('张嘴') or key=='大笑':
             tall=19 if key in ('张嘴到底','大笑') else 11
@@ -208,6 +212,12 @@ class ExpressionSketch(QWidget):
             else:mouth.cubicTo(-10,7,10,7,22,0)
             pen();p.drawPath(mouth)
         p.restore()
+        if key in ('嘴向左','嘴向右','呲牙向左歪嘴','呲牙向右歪嘴'):
+            p.save();p.scale(1 if mx>0 else -1,1)
+            pen(soft,2)
+            p.drawLine(-9,26,22,26)
+            p.drawLine(22,26,16,21);p.drawLine(22,26,16,31)
+            p.restore()
         if key=='缩脸颊':
             for x in (-1,1):
                 pen(soft,2);p.drawLine(x*49,26,x*31,26)
@@ -220,6 +230,9 @@ class ExpressionSketch(QWidget):
         p.end()
 
 class Window(QWidget):
+    calibration_page=1
+    default_strength=92
+    default_groups={}
     poses=POSES
     settings_dir=HOME
     profile=PROFILE_FILE
@@ -237,27 +250,28 @@ class Window(QWidget):
         self.status=lab('等待连接','live')
         a.addLayout(line(icon,lab('Pinch','title'),lab('by Shen','dim'),None,self.status))
         self.stack=QStackedWidget();self.nav=QButtonGroup(self);row=layout(h=True,gap=4)
-        for i,name in enumerate(['实时','高级设置','校准','使用说明']):
+        pages=[('实时',self.home),('校准',self.calibration),('高级设置',self.advanced),('使用说明',self.help)]
+        for i,(name,_) in enumerate(pages):
             b=btn(name,lambda k=i:self.page(k),'nav');b.setCheckable(True);self.nav.addButton(b,i);row.addWidget(b)
         row.addStretch();a.addLayout(row);a.addWidget(self.stack,1)
-        for fn in [self.home,self.advanced,self.calibration,self.help]:
+        for _,fn in pages:
             w=QWidget();self.stack.addWidget(w);fn(layout(w,gap=14))
         self.page(0);self.refresh(0)
         self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(50)
     def page(self,k):
-        if self.job and k!=2:self.cancel()
+        if self.job and k!=self.calibration_page:self.cancel()
         self.stack.setCurrentIndex(k);self.nav.button(k).setChecked(True)
     def home(self,a):
         self.graph=Graph();a.addWidget(self.graph,1)
         panel=card(a);self.power=Toggle('启用校准');self.power.setChecked(self.cfg.get('enabled',True))
         panel.addLayout(line(lab('启用校准','h'),None,self.power))
-        num=lab('','value');self.master=slider('校准强度',self.cfg.get('strength',92),num)
+        num=lab('','value');self.master=slider('校准强度',self.cfg.get('strength',self.default_strength),num)
         panel.addLayout(line(lab('校准强度'),None,num));panel.addWidget(self.master)
         self.interp=Toggle('插帧')
         self.interp.setChecked(self.cfg.get('interpolate',True))
         panel.addLayout(line(lab('插帧'),None,self.interp))
         self.caption=lab('','dim')
-        a.addLayout(line(self.caption,None,btn('打开校准',lambda:self.page(2),'primary')))
+        a.addLayout(line(self.caption,None,btn('打开校准',lambda:self.page(self.calibration_page),'primary')))
     def advanced(self,a):
         a.addLayout(line(lab('分项校准','h'),None,btn('恢复默认',self.defaults,'text')))
         grid=QGridLayout();grid.setSpacing(14);a.addLayout(grid,1)
@@ -270,10 +284,12 @@ class Window(QWidget):
                 box.addLayout(line(toggle,t,s,num))
                 toggle.toggled.connect(s.setEnabled)
                 self.groups.append((toggle,s))
-                enabled,value=self.cfg.get('groups',{}).get(name,[True,100])
+                enabled,value=self.cfg.get('groups',{}).get(name,self.default_groups.get(name,[True,100]))
                 toggle.setChecked(enabled);s.setValue(value)
     def defaults(self):
-        for t,s in self.groups:t.setChecked(True);s.setValue(100)
+        for name,(t,s) in zip(GROUPS,self.groups):
+            enabled,value=self.default_groups.get(name,[True,100])
+            t.setChecked(enabled);s.setValue(value)
     def calibration(self,a):
         self.source_label=lab('输入：VRCFT 完整面捕 / OSC','dim')
         self.count=lab('','dim')

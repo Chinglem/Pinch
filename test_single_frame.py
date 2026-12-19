@@ -21,7 +21,10 @@ def test_calibration():
         win=PinchPico(relay)
         win.profile=Path(directory)/'test.json'
         win.timer.stop()
-        win.page(2)
+        assert [win.nav.button(i).text() for i in range(4)]==['实时','校准','高级设置','使用说明']
+        assert win.caption.isHidden() and win.source_label.isHidden()
+        assert set(mapping.SIDE_POSES)<=set(win.poses)
+        win.page(win.calibration_page)
         win.show()
         app.processEvents()
         pose='嘴角下沉'
@@ -44,6 +47,16 @@ def test_calibration():
         relay.frames.append((time.monotonic(),{'JawOpen':1.},{}))
         button.click()
         assert win.profile.read_bytes()==saved
+        # A partial profile from an earlier version keeps its recorded
+        # weights and gains the remaining built-in poses without a reset.
+        win.profile.write_text(json.dumps([{}, {pose:frame}]),'utf8')
+        loaded=win.load_data()[1]
+        assert loaded[pose]==frame and loaded['自然放松']==mapping.data['samples']['自然放松']
+        from unittest.mock import patch
+        from pinch_pico import QMessageBox
+        with patch.object(QMessageBox,'question',return_value=QMessageBox.Yes):
+            win.restore()
+        assert json.loads(win.profile.read_text('utf8'))[1]==mapping.data['samples']
         win.close()
         app.processEvents()
 

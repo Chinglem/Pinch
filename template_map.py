@@ -50,7 +50,7 @@ class Mapper:
                 if norm<.0025:continue
                 anchors.append((p,x,norm,{k:ref[p][k]-self.ref[k] for k in targets}))
             self.parts.append((group,keys,anchors))
-    def predict(self,row,apply_contact=True):
+    def predict(self,row,apply_contact=True,pose_weights=None):
         out=self.ref.copy();active={}
         for group,keys,anchors in self.parts:
             x=[row[k]-self.src[k] for k in keys]
@@ -70,8 +70,11 @@ class Mapper:
             if t <= .05:continue
             gain=min(1.,(t-.05)/.05)
             active[group]=(p,t)
-            for w,_,amount,d in votes:
-                for k,v in d.items():out[k]+=gain*w/total*amount*v
+            for w,pose,amount,d in votes:
+                fraction=gain*w/total*amount
+                if group=='mouth' and pose_weights is not None:
+                    pose_weights[pose]=fraction
+                for k,v in d.items():out[k]+=fraction*v
         if 'EyeWide_L' in self.src and 'UpperLidRaiserL' in out:
             self.restore_detail(row,out)
         if apply_contact:self.contact.apply(row,out)

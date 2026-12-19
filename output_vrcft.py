@@ -1,14 +1,27 @@
-import math,struct,time
+import json,math,struct,time
+from pathlib import Path
 from template_map import Mapper
 from headset import names
-from standard_template import ramp,standard,load_samples,TeethHold
+from standard_template import ramp,standard,combos,load_samples,TeethHold
 reference=standard['poses'].copy()
 unhappy=reference['自然放松'].copy()
 for side in 'LR':
     unhappy['LipCornerDepressor'+side]=.58
     unhappy['LowerLipDepressor'+side]=.08
 reference['嘴角下沉']=unhappy
-data=dict(reference=reference,samples=load_samples('PICOSpacePro'))
+SIDE_POSES=('嘴向左','嘴向右','呲牙向左歪嘴','呲牙向右歪嘴')
+for pose in SIDE_POSES:
+    target=(combos['poses'] if pose.startswith('呲牙') else standard['poses'])[pose]
+    reference[pose]=dict(target,JawDrop=0.,LipsToward=0.)
+
+# Only the packaged preset is shared. User overrides stay in LOCALAPPDATA.
+preset_file=Path(__file__).resolve().parent/'templates/shen-preset.json'
+preset=json.loads(preset_file.read_text('utf8')) if preset_file.is_file() else {}
+samples=load_samples('PICOSpacePro')
+for pose,weights in preset.get('poses',{}).items():
+    if pose in reference:
+        samples[pose]={**samples.get(pose,samples['自然放松']),**weights}
+data=dict(reference=reference,samples=samples)
 mapper=Mapper(data['reference'],data['samples'])
 teeth_contact=mapper.contact
 def smile_weight(row):
@@ -19,8 +32,10 @@ def smile_weight(row):
     return ramp((corners(row)-base)/span,.16,.62)*(1-ramp(row['TongueOut'],.04,.2))
 
 def independent(row,mix,continuous=False):
-    w,_=mapper.predict(row,apply_contact=False)
-    src=mapper.src
+    model=mapper
+    pose_weights={}
+    w,_=model.predict(row,apply_contact=False,pose_weights=pose_weights)
+    src=model.src
     def unit(x):return min(1,max(0,x))
     jaw=unit((row['JawOpen']-src['JawOpen'])/max(.2,mapper.samples['张嘴到底']['JawOpen']-src['JawOpen']))
     tongue=unit((row['TongueOut']-src['TongueOut'])/.98)
@@ -60,6 +75,20 @@ def independent(row,mix,continuous=False):
     jaw_before_contact=w['JawDrop']
     teeth_contact.apply(row,w)
     if continuous:w['JawDrop']=jaw_before_contact
+    # The independent lateral and jaw axes above otherwise overwrite the
+    # calibrated poses. Blend only near these four anchors, without snapping.
+    sideways=sum(pose_weights.get(p,0.) for p in SIDE_POSES)
+    confidence=ramp(sideways,.22,.9)*(1-ramp(tongue,.04,.25))
+    if confidence:
+        nearby=[(p,pose_weights[p]/sideways) for p in SIDE_POSES if p in pose_weights]
+        # A wide sideways shift can dominate the distance even after the
+        # jaw opens. Release contact relative to the user's closed pose.
+        closed_at=sum(weight*model.samples[p]['JawOpen'] for p,weight in nearby)
+        confidence*=1-ramp(row['JawOpen']-closed_at,.025,.20)
+        for key in ('MouthLeft','MouthRight','JawDrop','LipsToward','UpperLipRaiserL','UpperLipRaiserR'):
+            target=sum(weight*reference[p][key] for p,weight in nearby)
+            w[key]+=confidence*(target-w[key])
+    if continuous:w['_side_contact']=confidence
     return w
 
 def center_cheeks(weights,boost):
@@ -138,7 +167,7 @@ def mapping_loop(src,mem,stop,get_settings,report,contact_state=None):
                         target=hold.update(row,independent(row,mix),now)
                     else:
                         target=independent(row,mix,continuous=True)
-                        target['_contact']=contact_weight(row)
+                        target['_contact']=max(contact_weight(row),target['_side_contact'])
                     for suffix in 'LR':
                         key='CheekSuck'+suffix
                         target[key]=min(1.,target[key]*boost)
