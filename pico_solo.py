@@ -2,6 +2,7 @@ import json, ctypes, math, mmap, os, shutil, socket, struct, subprocess, tempfil
 from pathlib import Path
 from output_vrcft import mapping_loop
 from headset import pico
+import osc_settings
 from avatar_bits import flatten_parameter_types
 from pinch_osc import _message, _boolean, _bundle, face_blob_packet
 from collections import deque
@@ -31,6 +32,14 @@ def connection_update(line):
     # accepts the parameter tree when the identity is unavailable.
     return port,avatar_id,types,full_face,'未检测到兼容的面部参数'
 
+
+def route_endpoint(update,osc):
+    # A manual receiver can use native face packets without a local OSCQuery server.
+    port=osc['output_port']
+    if not port:return update
+    if update[0] is None:
+        return port,None,{},True,'手动直发 / Direct OSC'
+    return (port,*update[1:])
 
 def _channel(key):
     try:
@@ -163,6 +172,7 @@ class JawContact:
 class Session:
     def __init__(self):
         LOCAL.mkdir(exist_ok=True)
+        self.osc=osc_settings.load(LOCAL,True)
         self.tmp=tempfile.TemporaryDirectory(prefix='PicoSolo-',ignore_cleanup_errors=True)
         self.dir=Path(self.tmp.name)
         for f in (ROOT/'host').iterdir():
@@ -225,11 +235,11 @@ class Session:
         while not self.stop.is_set():
             try:
                 with open(LOCAL/'oscquery.log','wb') as log:
-                    self.query_proc=self.start_host(log,'--oscquery')
+                    self.query_proc=self.start_host(log,'--oscquery',self.osc['input_ip'],str(self.osc['input_port']))
                     if self.stop.is_set():return
                     for line in self.query_proc.stdout:
                         if self.stop.is_set():return
-                        update=connection_update(line.strip())
+                        update=route_endpoint(connection_update(line.strip()),self.osc)
                         if update!=self.endpoint:self.endpoint=update
             except (OSError,ValueError,KeyError,IndexError,TypeError,AttributeError) as exc:
                 self.status=str(exc)[:80]
@@ -302,7 +312,7 @@ class Session:
                             elif not self.compatible or self.endpoint is not endpoint:self.status=reason
                             else:
                                 if self.native_face:
-                                    sock.sendto(face_blob_packet(channels),('127.0.0.1',port))
+                                    sock.sendto(face_blob_packet(channels),(self.osc['output_ip'],port))
                                     sent=True
                                 else:
                                     now=time.monotonic()
@@ -311,11 +321,11 @@ class Session:
                                         refresh=now+1.
                                     sent=False
                                     for packet in packets(channels,plan,previous,force=self.settings[2]):
-                                        sock.sendto(packet,('127.0.0.1',port))
+                                        sock.sendto(packet,(self.osc['output_ip'],port))
                                         sent=True
                                 self.count+=int(sent)
                                 kind='原生全脸包' if full_face else f'{len(plan[0])} 浮点  {len(plan[1])} 布尔  {len(plan[2])} 位参数'
-                                self.status=f'正在发送至 {port} · {kind}'
+                                self.status=f"OSC → {self.osc['output_ip']}:{port} · {kind}"
                 except (OSError,RuntimeError,ValueError) as e:self.status=str(e)[:48]
                 finally:
                     if self.proc:

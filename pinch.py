@@ -4,6 +4,8 @@ from pathlib import Path
 from PySide6.QtCore import Qt,QTimer,QPointF,QRectF
 from PySide6.QtGui import QPainter,QColor,QPen,QFont,QIcon,QPainterPath,QLinearGradient,QPixmap
 from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QPushButton,QFrame,QVBoxLayout,QHBoxLayout,QStackedWidget,QSlider,QComboBox,QListWidget,QGridLayout,QMessageBox,QProgressBar,QSizePolicy,QButtonGroup)
+import osc_settings
+from PySide6.QtWidgets import QLineEdit, QSpinBox
 from capture import analyze,guides
 from pinch_osc import Relay,POSES,Calibration
 from quest_mapping import EXTRA
@@ -235,6 +237,7 @@ class Window(QWidget):
     default_groups={}
     poses=POSES
     settings_dir=HOME
+    direct_input=False
     profile=PROFILE_FILE
     load_data=staticmethod(load_calibration)
     interp_hint='关闭时跟随 VRCFT 原生频率'
@@ -250,7 +253,7 @@ class Window(QWidget):
         self.status=lab('等待连接','live')
         a.addLayout(line(icon,lab('Pinch','title'),lab('by Shen','dim'),None,self.status))
         self.stack=QStackedWidget();self.nav=QButtonGroup(self);row=layout(h=True,gap=4)
-        pages=[('实时',self.home),('校准',self.calibration),('高级设置',self.advanced),('使用说明',self.help)]
+        pages=[('实时',self.home),('校准',self.calibration),('高级设置',self.advanced),('使用说明',self.help),('地址 / Endpoints',self.addresses)]
         for i,(name,_) in enumerate(pages):
             b=btn(name,lambda k=i:self.page(k),'nav');b.setCheckable(True);self.nav.addButton(b,i);row.addWidget(b)
         row.addStretch();a.addLayout(row);a.addWidget(self.stack,1)
@@ -272,6 +275,62 @@ class Window(QWidget):
         panel.addLayout(line(lab('插帧'),None,self.interp))
         self.caption=lab('','dim')
         a.addLayout(line(self.caption,None,btn('打开校准',lambda:self.page(self.calibration_page),'primary')))
+    def addresses(self,a):
+        direct=self.direct_input
+        self.osc_current=osc_settings.load(self.settings_dir,direct)
+        self.osc_fields={}
+        a.addWidget(lab('OSC 地址设置 / OSC endpoints','title'))
+        for side,name,tip in (
+            ('input','输入 / Input', '接收头像切换通知，面捕来自 PICO 互联 / Avatar changes only. Tracking comes from PICO.'
+             if direct else '本机监听地址，接收面捕数据 / Local address for incoming face tracking.'),
+            ('output','输出 / Output','手动端口支持直发全脸包 / Manual port allows direct full-face output.' if direct else '面捕数据发送目标 / Destination for outgoing face tracking.')):
+            box=card(a,15)
+            box.addWidget(lab(name,'h'))
+            box.addWidget(lab(tip,'dim'))
+            ip=QLineEdit()
+            port=QSpinBox()
+            port.setRange(0 if direct else 1,65535)
+            if direct:port.setSpecialValueText('自动 / Auto')
+            for field in (ip,port):
+                field.setStyleSheet('background:#303030;border:1px solid #555;border-radius:6px;padding:6px')
+                field.setMinimumWidth(145)
+            ip.setAccessibleName(name+' IPv4')
+            port.setAccessibleName(name+' UDP')
+            box.addLayout(line(lab('地址 / IPv4'),ip,lab('端口 / UDP port'),port))
+            self.osc_fields[side]=(ip,port)
+        def fill(values):
+            for side,(ip,port) in self.osc_fields.items():
+                ip.setText(values[side+'_ip'])
+                port.setValue(values[side+'_port'])
+        fill(self.osc_current)
+        note=lab('修改后保存并重启 Pinch / Save and restart Pinch to apply.','dim')
+        note.setWordWrap(True)
+        def save():
+            values={}
+            for side,(ip,port) in self.osc_fields.items():
+                values[side+'_ip']=ip.text()
+                values[side+'_port']=port.value()
+            try:
+                values=osc_settings.validate(values,direct)
+                osc_settings.check_bind(values,self.osc_current)
+            except ValueError:
+                note.setText('地址无效或输入输出冲突 / Invalid IPv4 address or conflicting endpoints.')
+                return
+            except OSError:
+                note.setText('本机地址不可用或端口被占用 / Local address unavailable or port in use.')
+                return
+            try:write(self.settings_dir/'osc.json',values)
+            except OSError:
+                note.setText('保存失败 / Could not save settings.')
+                return
+            note.setText('已保存，请重启 Pinch / Saved. Restart Pinch to apply.')
+        def reset():
+            fill(osc_settings.defaults(direct))
+            note.setText('已填入默认值，请保存 / Defaults loaded. Save to confirm.')
+        a.addWidget(note)
+        a.addLayout(line(btn('恢复默认 / Defaults',reset),None,btn('保存 / Save',save,'primary')))
+        a.addStretch()
+
     def advanced(self,a):
         a.addLayout(line(lab('分项校准','h'),None,btn('恢复默认',self.defaults,'text')))
         grid=QGridLayout();grid.setSpacing(14);a.addLayout(grid,1)
@@ -397,7 +456,7 @@ class Window(QWidget):
         if self.job:
             try:self.capture()
             except Exception as ex:self.cancel(str(ex))
-        cfg=dict(enabled=self.power.isChecked(),strength=self.master.value(),interpolate=self.interp.isChecked(),groups={k:[t.isChecked(),s.value()] for k,(t,s) in zip(GROUPS,self.groups)})
+        cfg=dict(self.cfg,enabled=self.power.isChecked(),strength=self.master.value(),interpolate=self.interp.isChecked(),groups={k:[t.isChecked(),s.value()] for k,(t,s) in zip(GROUPS,self.groups)})
         if cfg!=self.cfg:
             try:write(self.settings_dir/'settings.json',cfg);self.cfg=cfg
             except OSError:self.status.setText('设置保存失败')
@@ -409,7 +468,11 @@ def main():
         QMessageBox.information(None,'Pinch','输出程序已运行。请先退出已有窗口。');return
     relay=None
     try:
-        relay=Relay()
+        addresses=osc_settings.load(HOME,False)
+        try:relay=Relay(**addresses)
+        except OSError:
+            QMessageBox.warning(None,'Pinch','输入地址不可用，将尝试默认地址 / Input unavailable. Trying defaults.')
+            relay=Relay()
         win=Window(relay);win.show();app.exec()
     except OSError as e:
         QMessageBox.critical(None,'Pinch',f'无法启动 OSC 中继（端口 9010 可能正在使用）。\n{e}')

@@ -54,7 +54,7 @@ internal sealed class VrcConnection {
         var address = Encoding.ASCII.GetBytes("/avatar/change\0");
         while (true) {
             var msg = await udp.ReceiveAsync();
-            if (IPAddress.IsLoopback(msg.RemoteEndPoint.Address) && msg.Buffer.AsSpan().StartsWith(address))
+            if (msg.Buffer.AsSpan().StartsWith(address))
                 Refresh(true);
         }
     }
@@ -69,7 +69,7 @@ internal sealed class VrcConnection {
         return target.OutPort;
     }
 
-    public async Task RunAsync() {
+    public async Task RunAsync(string inputIp,int inputPort) {
         Console.OutputEncoding = new UTF8Encoding(false);
         var dns = new MulticastDnsService(NullLogger<MulticastDnsService>.Instance);
         dns.OnVrcClientDiscovered += () => {
@@ -81,6 +81,7 @@ internal sealed class VrcConnection {
                 Refresh(true);
             }
         };
+        using var udp = new UdpClient(new IPEndPoint(IPAddress.Parse(inputIp),inputPort));
         Console.WriteLine("searching");
         dns.SendQuery("_oscjson._tcp.local");
         // Recreate Core's adapter list after an extended disconnect (VPN,
@@ -91,7 +92,6 @@ internal sealed class VrcConnection {
             dns.SendQuery("_oscjson._tcp.local");
         }
 
-        using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback,0));
         int oscPort = ((IPEndPoint)udp.Client.LocalEndPoint).Port;
         var listener = Listen(udp);
         var http = new HttpHandler(target,NullLogger<HttpHandler>.Instance);
@@ -105,7 +105,8 @@ internal sealed class VrcConnection {
         }
         http.BindTo($"http://127.0.0.1:{httpPort}/",oscPort);
         dns.Advertise("_oscjson._tcp",new AdvertisedService(name,httpPort,IPAddress.Loopback));
-        dns.Advertise("_osc._udp",new AdvertisedService(name,oscPort,IPAddress.Loopback));
+        var bound = IPAddress.Parse(inputIp);
+        dns.Advertise("_osc._udp",new AdvertisedService(name,oscPort,bound.Equals(IPAddress.Any) ? IPAddress.Loopback : bound));
         Console.Error.WriteLine($"OSCQuery listening on {httpPort}, OSC on {oscPort}");
         int failures = 0;
         int outputPort = 0;

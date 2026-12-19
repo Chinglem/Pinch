@@ -16,7 +16,7 @@ class PicoHost {
         parent.EnableRaisingEvents=true;
         parent.Exited+=(_,_)=>Environment.Exit(0);
         if (args.Length > 1 && args[1] == "--oscquery") {
-            new VrcConnection().RunAsync().GetAwaiter().GetResult();
+            new VrcConnection().RunAsync(args.Length>2 ? args[2] : "127.0.0.1",args.Length>3 ? int.Parse(args[3]) : 0).GetAwaiter().GetResult();
             return;
         }
         var mod=new SpaceBridge {Logger=NullLogger.Instance, Status=ModuleState.Active};

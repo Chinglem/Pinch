@@ -340,7 +340,9 @@ def _read_frame(packet, values, blobs, depth=0):
 
 
 class Relay:
-    def __init__(self, input_port=9010, output_port=9000, hz=100):
+    def __init__(self, input_port=9010, output_port=9000, hz=100,
+                 input_ip='127.0.0.1', output_ip='127.0.0.1'):
+        self.output_ip=output_ip
         self.input_port=input_port;self.output_port=output_port;self.hz=hz
         self.curves={};self.strength=1.;self.groups=(1.,)*14
         self.enabled=False;self.interpolate=False
@@ -352,7 +354,7 @@ class Relay:
         self._last_input_at=0.;self._source_period=1/60
         self._stop=threading.Event();self._lock=threading.Lock()
         self._socket=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
-        self._socket.bind(('127.0.0.1',input_port));self._socket.settimeout(.2)
+        self._socket.bind((input_ip,input_port));self._socket.settimeout(.2)
         self._output=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
         self._thread=threading.Thread(target=self._run,name='Pinch OSC relay',daemon=True);self._thread.start()
         self._output_thread=threading.Thread(target=self._run_interpolator,name='Pinch OSC interpolation',daemon=True);self._output_thread.start()
@@ -382,7 +384,7 @@ class Relay:
     def _send(self, packet):
         if self._flags and (b',T\0\0' in packet or b',F\0\0' in packet):
             packet = _sync_bits(packet,self._flags)
-        self._output.sendto(packet,('127.0.0.1',self.output_port))
+        self._output.sendto(packet,(self.output_ip,self.output_port))
 
     def _emit(self, values, blob, original=None, present=None):
         mapped = transform(values, self.curves if self.enabled else {}, self.strength, self.groups,

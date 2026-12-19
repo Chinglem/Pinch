@@ -93,3 +93,9 @@ py -3.12 -m PyInstaller Pinch.spec
 Copyright © 2026 Shen。Pinch 原创部分采用 [MIT 许可证](LICENSE)。第三方组件沿用各自的许可，详见[第三方声明](THIRD_PARTY_NOTICES.txt)和 [licenses](licenses/)。
 
 PICO 互联及官方模块由 PICO 提供，源码仓库不包含其二进制文件。便携版附带 PICO 模块，仍需安装 PICO 互联。分发自行构建的程序前，请核对所附第三方组件的分发条款。Pinch 与 PICO、VRChat 和 VRCFaceTracking 均无官方隶属关系。
+
+## OSC 地址 / OSC endpoints
+
+打开「地址 / Endpoints」设置本机输入 IPv4、UDP 端口和输出目标。保存后重启 Pinch。PICO 版输入接收头像切换通知，面捕仍来自 PICO 互联。自动端口使用本机 OSCQuery。手动指定输出端口时，有本机头像就沿用其参数布局，没有本机头像则直发原生全脸包。中继版输入接收面捕 OSC，默认端口为 9010，输出默认端口为 9000。仅将面捕数据发给可信设备。
+
+Open **地址 / Endpoints** to set the local IPv4 address, UDP listening port and output destination. Save and restart Pinch. In PICO mode, the input receives avatar change notifications. Tracking still comes from PICO Connect. Auto uses local OSCQuery discovery. A manual output port uses the local avatar layout when available and sends native full-face packets otherwise. The OSC relay receives tracking on port 9010 and sends to port 9000 by default. Only send tracking data to trusted devices.

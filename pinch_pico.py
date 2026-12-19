@@ -14,6 +14,7 @@ class Direct(Session):
 
 class PinchPico(Window):
     settings_dir=LOCAL
+    direct_input=True
     profile=LOCAL/'space-pro.json'
     poses=[p for p in POSES if p in mapping.reference]
     default_strength=mapping.preset.get('strength',92)
@@ -137,7 +138,7 @@ class PinchPico(Window):
         elif not r.send:
             state='已暂停'
         else:
-            state='已连接'
+            state='OSC 发送中 / Sending' if getattr(r,'osc',{}).get('output_port') else '已连接'
         self.status.setText(state)
         self.status.setToolTip(reason if not port else r.status)
         self.graph.device='实时数据'
