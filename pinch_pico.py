@@ -1,6 +1,7 @@
 """Pinch UI with direct PICO tracking."""
 import sys, os, ctypes, time
 from pathlib import Path
+from localization import translate
 from pinch import Window, QApplication, QMessageBox, STYLE, btn, lab, card, line, read, write, POSES
 from pico_solo import Session, LOCAL
 import output_vrcft as mapping
@@ -38,9 +39,16 @@ class PinchPico(Window):
         self.pause=btn('暂停输出',self.toggle)
         a.itemAt(a.count()-1).layout().insertWidget(2,self.pause)
 
+    def apply_language(self):
+        super().apply_language()
+        self.update_pause()
+
     def toggle(self):
         self.relay.send=not self.relay.send
-        self.pause.setText('暂停输出' if self.relay.send else '继续输出')
+        self.update_pause()
+
+    def update_pause(self):
+        self.pause.setText(self.text_for('暂停输出' if getattr(self.relay,'send',True) else '继续输出'))
 
     def calibration(self,a):
         super().calibration(a)
@@ -53,7 +61,7 @@ class PinchPico(Window):
 
     def explain(self,k):
         super().explain(k)
-        self.msg.setText('')
+        self.msg.clear()
 
     def take_snapshot(self):
         # Freeze on press. A cancelled click never commits the frame.
@@ -68,38 +76,38 @@ class PinchPico(Window):
         snapshot,self.snapshot=self.snapshot,None
         if k<0:return
         if k and '自然放松' not in self.rows:
-            self.msg.setText('请先校准自然放松。')
+            self.msg.setText(self.text_for('请先校准自然放松。'))
             return
         if not snapshot or snapshot[0]!=k:
-            self.msg.setText('按下时没有新数据，原校准已保留。请重试。')
+            self.msg.setText(self.text_for('按下时没有新数据，原校准已保留。请重试。'))
             return
         pose=self.poses[k]
         weights=snapshot[1]
         required=mapping.data['samples']['自然放松'].keys()
         if not required<=weights.keys():
-            self.msg.setText('面捕通道不完整，原校准已保留。')
+            self.msg.setText(self.text_for('面捕通道不完整，原校准已保留。'))
             return
         updated=dict(self.rows)
         updated[pose]=weights
         try:
             write(self.profile,[self.data[0],updated])
         except OSError:
-            self.msg.setText('校准保存失败，原校准已保留。')
+            self.msg.setText(self.text_for('校准保存失败，原校准已保留。'))
             return
         self.data[1]=updated
         self.refresh(k)
-        self.msg.setText('已保存当前帧')
+        self.msg.setText(self.text_for('已保存当前帧'))
         self.progress.hide()
         QApplication.beep()
 
     def restore(self):
         if self.job:return
-        if QMessageBox.question(self,'恢复初始档案','用内置动作替换你的所有表情校准？')!=QMessageBox.Yes:return
+        if QMessageBox.question(self,self.text_for('恢复初始档案'),self.text_for('用内置动作替换你的所有表情校准？'))!=QMessageBox.Yes:return
         defaults=[{},mapping.data['samples'].copy()]
         try:
             write(self.profile,defaults)
         except OSError:
-            self.msg.setText('恢复失败，原校准已保留。')
+            self.msg.setText(self.text_for('恢复失败，原校准已保留。'))
             return
         self.data=defaults
         self.refresh(0)
@@ -138,9 +146,9 @@ class PinchPico(Window):
         elif not r.send:
             state='已暂停'
         else:
-            state='OSC 发送中 / Sending' if getattr(r,'osc',{}).get('output_port') else '已连接'
-        self.status.setText(state)
-        self.status.setToolTip(reason if not port else r.status)
+            state='OSC 发送中' if getattr(r,'osc',{}).get('output_port') else '已连接'
+        self.status.setText(self.text_for(state))
+        self.status.setToolTip(self.text_for(reason if not port else r.status))
         self.graph.device='实时数据'
         point=None
         if self.live() and row:
@@ -154,7 +162,7 @@ class PinchPico(Window):
         for h,t in [('连接头显','在 PICO 互联中开启眼动和面捕，选择 VRCFT 兼容模式。保持 VRCFaceTracking 和其他面捕程序关闭。'),
                     ('连接 VRChat','启用 OSC 并加载兼容 VRCFaceTracking 的头像。Pinch 会按 OSCQuery 选择旧版参数、v2 参数或 Full Face 二进制协议。'),
                     ('校准','可直接使用内置校准，也可以按动作单独重录。按下校准时取最新一帧，松开保存。「恢复初始档案」可还原内置动作。'),
-                    ('龇牙与张嘴','露齿时让上下牙自然接触。张嘴一半时放松嘴唇。实时页会显示下巴开度和合齿状态。')]:
+                    ('龇牙与张嘴','露齿时让上下牙自然接触。张嘴一半时放松嘴唇。实时页会显示嘴部开合和嘴角上扬。')]:
             b.addWidget(lab(h,'h'))
             text=lab(t,'dim')
             text.setWordWrap(True)
@@ -167,6 +175,7 @@ class PinchPico(Window):
                          btn('校准目录',lambda:os.startfile(LOCAL))))
 
 def main():
+    english=read(LOCAL/'settings.json',{}).get('language')=='en'
     app=QApplication(sys.argv)
     app.setStyle('Fusion')
     app.setStyleSheet(STYLE)
@@ -174,12 +183,12 @@ def main():
     lib.CreateMutexW.restype=ctypes.c_void_p
     lock=lib.CreateMutexW(None,False,'PicoSoloAppV1')
     if not lock or ctypes.get_last_error()==183:
-        QMessageBox.information(None,'Pinch','PICO 面捕已在运行。')
+        QMessageBox.information(None,'Pinch',translate('PICO 面捕已在运行。',english))
         return
     try:
         relay=Direct()
     except OSError as e:
-        QMessageBox.critical(None,'Pinch',str(e))
+        QMessageBox.critical(None,'Pinch',translate(str(e),english))
         return
     try:
         win=PinchPico(relay)

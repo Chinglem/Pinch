@@ -38,7 +38,7 @@ def route_endpoint(update,osc):
     port=osc['output_port']
     if not port:return update
     if update[0] is None:
-        return port,None,{},True,'手动直发 / Direct OSC'
+        return port,None,{},True,'手动直发'
     return (port,*update[1:])
 
 def _channel(key):

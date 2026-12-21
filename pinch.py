@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt,QTimer,QPointF,QRectF
 from PySide6.QtGui import QPainter,QColor,QPen,QFont,QIcon,QPainterPath,QLinearGradient,QPixmap
 from PySide6.QtWidgets import (QApplication,QWidget,QLabel,QPushButton,QFrame,QVBoxLayout,QHBoxLayout,QStackedWidget,QSlider,QComboBox,QListWidget,QGridLayout,QMessageBox,QProgressBar,QSizePolicy,QButtonGroup)
 import osc_settings
+from localization import EN, POSES_EN, translate
 from PySide6.QtWidgets import QLineEdit, QSpinBox
 from capture import analyze,guides
 from pinch_osc import Relay,POSES,Calibration
@@ -102,16 +103,16 @@ def slider(title,value,number):
 class Graph(QWidget):
     def __init__(self):
         super().__init__();self.setMinimumHeight(166);self.setMaximumHeight(234)
-        self.points=deque([None]*144,maxlen=144);self.rate=(0,0);self.device='VRCFT face data'
+        self.points=deque([None]*144,maxlen=144);self.rate=(0,0);self.device='VRCFT face data';self.english=False
     def paintEvent(self,e):
         p=QPainter(self);p.setRenderHint(QPainter.Antialiasing)
         w=self.width();h=self.height()
         p.setPen(Qt.NoPen);p.setBrush(QColor('#0d0d0d'));p.drawRoundedRect(self.rect(),18,18)
         def text(x,y,t,color,size,bold=False):
             p.setPen(QColor(color));f=QFont('Microsoft YaHei UI');f.setPixelSize(size);f.setBold(bold);p.setFont(f);p.drawText(x,y,t)
-        text(24,35,self.device,'#f5f5f5',18,True)
-        text(w-232,33,'采样   %d Hz     输出   %d Hz'%self.rate,'#bfbfbf',13)
-        text(25,h-19,'━   嘴部开合','#ffffff',12);text(133,h-19,'┄   嘴角上扬','#aaaaaa',12)
+        text(24,35,translate(self.device,self.english),'#f5f5f5',18,True)
+        text(w-255,33,translate('采样   %d Hz     输出   %d Hz',self.english)%self.rate,'#bfbfbf',13)
+        text(25,h-19,translate('━   嘴部开合',self.english),'#ffffff',12);text(133,h-19,translate('┄   嘴角上扬',self.english),'#aaaaaa',12)
         for i in range(4):
             y=56+(h-104)*i/3;p.setPen(QPen(QColor('#303030'),1));p.drawLine(24,int(y),w-24,int(y))
         for j,color in enumerate(('#ffffff','#aaaaaa')):
@@ -253,14 +254,58 @@ class Window(QWidget):
         self.status=lab('等待连接','live')
         a.addLayout(line(icon,lab('Pinch','title'),lab('by Shen','dim'),None,self.status))
         self.stack=QStackedWidget();self.nav=QButtonGroup(self);row=layout(h=True,gap=4)
-        pages=[('实时',self.home),('校准',self.calibration),('高级设置',self.advanced),('使用说明',self.help),('地址 / Endpoints',self.addresses)]
+        pages=[('实时',self.home),('校准',self.calibration),('高级设置',self.advanced),('使用说明',self.help),('设置',self.settings_page)]
         for i,(name,_) in enumerate(pages):
             b=btn(name,lambda k=i:self.page(k),'nav');b.setCheckable(True);self.nav.addButton(b,i);row.addWidget(b)
         row.addStretch();a.addLayout(row);a.addWidget(self.stack,1)
         for _,fn in pages:
             w=QWidget();self.stack.addWidget(w);fn(layout(w,gap=14))
-        self.page(0);self.refresh(0)
+        self.page(0)
+        self.static_labels=[(w,w.text()) for w in self.findChildren(QWidget)
+                     if isinstance(w,(QLabel,QPushButton)) and w.text() in EN and w is not self.status]
+        self.accessible=[(w,w.accessibleName()) for w in self.findChildren(QWidget) if w.accessibleName()]
+        self.apply_language()
+        self.language.currentIndexChanged.connect(self.change_language)
         self.timer=QTimer(self);self.timer.timeout.connect(self.tick);self.timer.start(50)
+    def text_for(self,text):
+        return translate(text,self.english)
+
+    def pose_text(self,pose):
+        return POSES_EN[pose] if self.english else guides[pose][:2]
+
+    def change_language(self,index):
+        cfg=dict(self.cfg,language='en' if index else 'zh')
+        try:
+            write(self.settings_dir/'settings.json',cfg)
+        except OSError:
+            self.language.blockSignals(True)
+            self.language.setCurrentIndex(int(self.english))
+            self.language.blockSignals(False)
+            QMessageBox.warning(self,'Pinch',self.text_for('设置保存失败'))
+            return
+        self.cfg=cfg
+        self.apply_language()
+
+    def apply_language(self):
+        self.english=self.graph.english=self.language.currentIndex()==1
+        for widget,source in self.static_labels:
+            widget.setText(self.text_for(source))
+        for widget,source in self.accessible:
+            widget.setAccessibleName(self.text_for(source))
+        for side,(ip,port) in self.osc_fields.items():
+            name=self.text_for('OSC 输入' if side=='input' else 'OSC 输出')
+            ip.setAccessibleName(name+' IPv4')
+            port.setAccessibleName(name+' UDP')
+            if self.direct_input:port.setSpecialValueText(self.text_for('自动'))
+        self.show_note(self.note_source)
+        self.refresh(max(0,self.list.currentRow()))
+        self.status.setText(self.text_for('等待连接'))
+        self.graph.update()
+
+    def show_note(self,source):
+        self.note_source=source
+        self.note.setText(self.text_for(source))
+
     def page(self,k):
         if self.job and k!=self.calibration_page:self.cancel()
         self.stack.setCurrentIndex(k);self.nav.button(k).setChecked(True)
@@ -275,35 +320,37 @@ class Window(QWidget):
         panel.addLayout(line(lab('插帧'),None,self.interp))
         self.caption=lab('','dim')
         a.addLayout(line(self.caption,None,btn('打开校准',lambda:self.page(self.calibration_page),'primary')))
-    def addresses(self,a):
+    def settings_page(self,a):
         direct=self.direct_input
         self.osc_current=osc_settings.load(self.settings_dir,direct)
         self.osc_fields={}
-        a.addWidget(lab('OSC 地址设置 / OSC endpoints','title'))
+        self.language=QComboBox()
+        self.language.addItems(['简体中文','English'])
+        self.language.setCurrentIndex(int(self.cfg.get('language')=='en'))
+        self.language.setAccessibleName('界面语言')
+        a.addLayout(line(lab('界面语言','h'),None,self.language))
         for side,name,tip in (
-            ('input','输入 / Input', '接收头像切换通知，面捕来自 PICO 互联 / Avatar changes only. Tracking comes from PICO.'
-             if direct else '本机监听地址，接收面捕数据 / Local address for incoming face tracking.'),
-            ('output','输出 / Output','手动端口支持直发全脸包 / Manual port allows direct full-face output.' if direct else '面捕数据发送目标 / Destination for outgoing face tracking.')):
+            ('input','OSC 输入', '接收头像切换通知，面捕来自 PICO 互联。'
+             if direct else '本机监听地址，接收面捕数据。'),
+            ('output','OSC 输出','自动发现 VRChat，也可指定接收设备的端口。' if direct else '面捕数据发送目标。')):
             box=card(a,15)
             box.addWidget(lab(name,'h'))
             box.addWidget(lab(tip,'dim'))
             ip=QLineEdit()
             port=QSpinBox()
             port.setRange(0 if direct else 1,65535)
-            if direct:port.setSpecialValueText('自动 / Auto')
             for field in (ip,port):
                 field.setStyleSheet('background:#303030;border:1px solid #555;border-radius:6px;padding:6px')
                 field.setMinimumWidth(145)
-            ip.setAccessibleName(name+' IPv4')
-            port.setAccessibleName(name+' UDP')
-            box.addLayout(line(lab('地址 / IPv4'),ip,lab('端口 / UDP port'),port))
+            box.addLayout(line(lab('IPv4'),ip,lab('端口'),port))
             self.osc_fields[side]=(ip,port)
         def fill(values):
             for side,(ip,port) in self.osc_fields.items():
                 ip.setText(values[side+'_ip'])
                 port.setValue(values[side+'_port'])
         fill(self.osc_current)
-        note=lab('修改后保存并重启 Pinch / Save and restart Pinch to apply.','dim')
+        self.note=note=lab('','dim')
+        self.note_source='保存并重启 Pinch 后，端口设置生效。'
         note.setWordWrap(True)
         def save():
             values={}
@@ -314,21 +361,21 @@ class Window(QWidget):
                 values=osc_settings.validate(values,direct)
                 osc_settings.check_bind(values,self.osc_current)
             except ValueError:
-                note.setText('地址无效或输入输出冲突 / Invalid IPv4 address or conflicting endpoints.')
+                self.show_note('地址无效或输入输出冲突。')
                 return
             except OSError:
-                note.setText('本机地址不可用或端口被占用 / Local address unavailable or port in use.')
+                self.show_note('本机地址不可用或端口被占用。')
                 return
             try:write(self.settings_dir/'osc.json',values)
             except OSError:
-                note.setText('保存失败 / Could not save settings.')
+                self.show_note('设置保存失败')
                 return
-            note.setText('已保存，请重启 Pinch / Saved. Restart Pinch to apply.')
+            self.show_note('已保存，请重启 Pinch。')
         def reset():
             fill(osc_settings.defaults(direct))
-            note.setText('已填入默认值，请保存 / Defaults loaded. Save to confirm.')
+            self.show_note('已填入默认值，请保存。')
         a.addWidget(note)
-        a.addLayout(line(btn('恢复默认 / Defaults',reset),None,btn('保存 / Save',save,'primary')))
+        a.addLayout(line(btn('恢复默认',reset),None,btn('保存',save,'primary')))
         a.addStretch()
 
     def advanced(self,a):
@@ -350,7 +397,7 @@ class Window(QWidget):
             enabled,value=self.default_groups.get(name,[True,100])
             t.setChecked(enabled);s.setValue(value)
     def calibration(self,a):
-        self.source_label=lab('输入：VRCFT 完整面捕 / OSC','dim')
+        self.source_label=lab('','dim')
         self.count=lab('','dim')
         a.addLayout(line(self.source_label,self.count,None,btn('恢复初始档案',self.restore,'text')))
         row=layout(h=True,gap=14);a.addLayout(row,1)
@@ -367,11 +414,11 @@ class Window(QWidget):
     def refresh(self,k):
         self.rows=self.data[1]
         self.list.clear()
-        for p in self.poses:self.list.addItem(('✓    ' if p in self.rows else '○    ')+guides[p][0])
+        for p in self.poses:self.list.addItem(('✓    ' if p in self.rows else '○    ')+self.pose_text(p)[0])
         self.list.setCurrentRow(k)
         n=sum(p in self.rows for p in self.poses)
-        self.count.setText(f'已校准 {n} / {len(self.poses)}')
-        self.caption.setText('VRCFT → Pinch → VRChat   /   Quest Pro 模板   /   '+self.count.text())
+        self.count.setText(self.text_for('已校准 {} / {}').format(n,len(self.poses)))
+        self.caption.setText('VRCFT → Pinch → VRChat   /   '+self.text_for('Quest Pro 模板')+'   /   '+self.count.text())
         self.update_profile()
     def update_profile(self):
         self.curves=Calibration(*self.data)
@@ -382,13 +429,13 @@ class Window(QWidget):
                              self.interp.isChecked())
     def explain(self,k):
         if k<0:return
-        p=self.poses[k];name,t,_=guides[p]
+        p=self.poses[k];name,t=self.pose_text(p)
         self.heading.setText(name);self.guide.setText(t);self.sketch.set_pose(p)
-        self.msg.setText('已载入 Quest Pro 组合模板。保持动作，采集 2 秒。' if p in EXTRA else '摆好表情后按下校准，将立即采集 2 秒。');self.progress.setValue(0)
-        self.record.setText('重新校准' if p in self.rows else '立即校准')
+        self.msg.setText(self.text_for('已载入 Quest Pro 组合模板。保持动作，采集 2 秒。' if p in EXTRA else '摆好表情后按下校准，将立即采集 2 秒。'));self.progress.setValue(0)
+        self.record.setText(self.text_for('重新校准' if p in self.rows else '立即校准'))
     def restore(self):
         if self.job:return
-        if QMessageBox.question(self,'恢复初始档案','清除当前校准样本并恢复内置参考档案？')!=QMessageBox.Yes:return
+        if QMessageBox.question(self,self.text_for('恢复初始档案'),self.text_for('清除当前校准样本并恢复内置参考档案？'))!=QMessageBox.Yes:return
         defaults=read(ROOT/'calibration.json',[{},{}])
         self.data=[defaults[0] if isinstance(defaults,list) and defaults else {},{}]
         write(self.profile,self.data)
@@ -397,12 +444,12 @@ class Window(QWidget):
         self.list.setDisabled(v);self.source_label.setDisabled(v);self.record.setDisabled(v);self.abort.setVisible(v)
     def start(self):
         k=self.list.currentRow()
-        if k and '自然放松' not in self.rows:self.msg.setText('请先录制自然放松。');return
-        if not self.live():self.msg.setText(self.no_signal);return
+        if k and '自然放松' not in self.rows:self.msg.setText(self.text_for('请先录制自然放松。'));return
+        if not self.live():self.msg.setText(self.text_for(self.no_signal));return
         self.job=[k,time.monotonic(),[]];self.lock(True)
-        self.msg.setText('正在采集表情…');self.progress.setValue(0)
+        self.msg.setText(self.text_for('正在采集表情…'));self.progress.setValue(0)
     def cancel(self,msg='已取消'):
-        self.job=None;self.lock(False);self.msg.setText(msg);self.progress.setValue(0)
+        self.job=None;self.lock(False);self.msg.setText(self.text_for(msg));self.progress.setValue(0)
     def capture(self):
         k,start,frames=self.job;now=time.monotonic();p=self.poses[k]
         if not self.live():self.cancel('面捕数据中断，原记录已保留。');return
@@ -411,19 +458,19 @@ class Window(QWidget):
         frames.append((now,row))
         elapsed=now-start
         self.progress.setValue(min(100,int(elapsed*50)))
-        self.msg.setText(f'正在采集   {max(0,2-elapsed):.1f} 秒')
+        self.msg.setText(self.text_for('正在采集   {:.1f} 秒').format(max(0,2-elapsed)))
         if elapsed<2:return
         weights,score,n,dropped=analyze(p,frames)
         if score<65 or n<5 or dropped>len(frames)*.45 or len(frames)<15:
-            self.cancel(f'样本不稳定（{score}/100），旧记录已保留，请重录。');return
+            self.cancel(self.text_for('样本不稳定（{}/100），旧记录已保留，请重录。').format(score));return
         updated=dict(self.rows);updated[p]=weights
         self.data[1]=updated
         write(self.profile,self.data)
         write(self.settings_dir/'samples'/f'{p}-{time.time_ns()}.json',dict(pose=p,frames=frames,score=score,weights=weights))
-        self.job=None;self.lock(False);self.refresh(k);self.msg.setText(f'已保存 · 稳定度 {score}/100 · {len(weights)} 通道');self.progress.setValue(100);QApplication.beep()
+        self.job=None;self.lock(False);self.refresh(k);self.msg.setText(self.text_for('已保存 · 稳定度 {}/100 · {} 通道').format(score,len(weights)));self.progress.setValue(100);QApplication.beep()
     def help(self,a):
         b=card(a,26);b.addWidget(lab('快速上手','title'))
-        for h,t in [('配置 VRCFT','打开 VRCFT 设置中的 OSC Send，将目标地址设为 127.0.0.1、端口设为 9010。VRCFT 会在头像报告 FullFaceTracking 时发送完整二进制面捕流；否则 Pinch 仍可接收普通表情 OSC。'),('连接 VRChat','启动 Pinch，再启动 VRChat 并启用 OSC。Pinch 会将解码、映射后的表情转发到 VRChat 的 9000 端口。若启用了旧版 SpaceBridge，请在 VRCFT 模块管理中停用它。'),('校准','进入「校准」，从自然放松开始。先采集自然放松，再按线稿和文字提示逐项保持动作。校准资料保存在本机。'),('调整','校准强度控制整体效果。高级设置可单独调整各类表情。开启插帧后以 100 Hz 输出，关闭时跟随 VRCFT 原生频率。')]:
+        for h,t in [('配置 VRCFT','打开 VRCFT 设置中的 OSC Send，将目标设为「设置」中的输入地址和端口（默认 127.0.0.1:9010）。VRCFT 会在头像报告 FullFaceTracking 时发送完整二进制面捕流；否则 Pinch 仍可接收普通表情 OSC。'),('连接 VRChat','启动 Pinch，再启动 VRChat 并启用 OSC。Pinch 会将解码、映射后的表情转发到设置中的输出目标（默认 VRChat 端口 9000）。若启用了旧版 SpaceBridge，请在 VRCFT 模块管理中停用它。'),('校准','进入「校准」，从自然放松开始。先采集自然放松，再按线稿和文字提示逐项保持动作。校准资料保存在本机。'),('调整','校准强度控制整体效果。高级设置可单独调整各类表情。开启插帧后以 100 Hz 输出，关闭时跟随 VRCFT 原生频率。')]:
             b.addWidget(lab(h,'h'));l=lab(t,'dim');l.setWordWrap(True);b.addWidget(l)
         b.addStretch()
         a.addLayout(line(btn('打开校准目录',lambda:os.startfile(HOME)),None,lab('PINCH   /   1.0','mono')))
@@ -436,10 +483,10 @@ class Window(QWidget):
     def update_graph(self):
         online=self.live()
         source=getattr(self.relay,'mode','') if online else ''
-        self.graph.device='VRCFT · '+(source or '等待面捕')
-        self.source_label.setText('输入：'+(source or '等待 VRCFT')+'   /   Quest Pro 模板')
+        self.graph.device='VRCFT · '+self.text_for(source or '等待面捕')
+        self.source_label.setText(self.text_for('输入：')+self.text_for(source or '等待 VRCFT')+'   /   '+self.text_for('Quest Pro 模板'))
         status='等待 VRCFT OSC' if not online else '校准并转发' if self.power.isChecked() and self.master.value()>0 and self.curves else 'OSC 原样转发'
-        self.status.setText('●   '+('数据异常' if self.relay.error and online else status));self.status.setToolTip(self.relay.error)
+        self.status.setText('●   '+self.text_for('数据异常' if self.relay.error and online else status));self.status.setToolTip(self.relay.error)
         now=time.monotonic();dt=now-self.rate_at
         if dt>=1:
             self.graph.rate=(round((self.relay.count-self.rate_counts[0])/dt),
@@ -459,23 +506,24 @@ class Window(QWidget):
         cfg=dict(self.cfg,enabled=self.power.isChecked(),strength=self.master.value(),interpolate=self.interp.isChecked(),groups={k:[t.isChecked(),s.value()] for k,(t,s) in zip(GROUPS,self.groups)})
         if cfg!=self.cfg:
             try:write(self.settings_dir/'settings.json',cfg);self.cfg=cfg
-            except OSError:self.status.setText('设置保存失败')
+            except OSError:self.status.setText(self.text_for('设置保存失败'))
 def main():
+    english=read(HOME/'settings.json',{}).get('language')=='en'
     app=QApplication(sys.argv);app.setStyle('Fusion');app.setStyleSheet(STYLE)
     lib=ctypes.WinDLL('kernel32',use_last_error=True);lib.CreateMutexW.restype=ctypes.c_void_p
     mutex=lib.CreateMutexW(None,False,'PinchOSCRelayV1')
     if not mutex or ctypes.get_last_error()==183:
-        QMessageBox.information(None,'Pinch','输出程序已运行。请先退出已有窗口。');return
+        QMessageBox.information(None,'Pinch',translate('输出程序已运行。请先退出已有窗口。',english));return
     relay=None
     try:
         addresses=osc_settings.load(HOME,False)
         try:relay=Relay(**addresses)
         except OSError:
-            QMessageBox.warning(None,'Pinch','输入地址不可用，将尝试默认地址 / Input unavailable. Trying defaults.')
+            QMessageBox.warning(None,'Pinch',translate('输入地址不可用，将尝试默认地址。',english))
             relay=Relay()
         win=Window(relay);win.show();app.exec()
     except OSError as e:
-        QMessageBox.critical(None,'Pinch',f'无法启动 OSC 中继（端口 9010 可能正在使用）。\n{e}')
+        QMessageBox.critical(None,'Pinch',translate('无法启动 OSC 中继（端口 9010 可能正在使用）。',english)+'\n'+str(e))
     finally:
         if relay:relay.close()
 if __name__=='__main__':main()

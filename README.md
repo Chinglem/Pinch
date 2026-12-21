@@ -79,6 +79,8 @@ py -3.12 test_vrcft_protocols.py
 py -3.12 test_pico_contact.py
 py -3.12 test_pinch_osc.py
 py -3.12 test_single_frame.py
+py -3.12 test_language.py
+py -3.12 test_osc_settings.py
 ```
 
 如需在本机生成 Windows 程序，先完成宿主构建，再运行以下命令。生成的 `dist/Pinch/` 需要整目录保留，默认使用系统安装的 .NET 10 运行库。
@@ -94,8 +96,12 @@ Copyright © 2026 Shen。Pinch 原创部分采用 [MIT 许可证](LICENSE)。第
 
 PICO 互联及官方模块由 PICO 提供，源码仓库不包含其二进制文件。便携版附带 PICO 模块，仍需安装 PICO 互联。分发自行构建的程序前，请核对所附第三方组件的分发条款。Pinch 与 PICO、VRChat 和 VRCFaceTracking 均无官方隶属关系。
 
-## OSC 地址 / OSC endpoints
+## 语言与端口 / Language and ports
 
-打开「地址 / Endpoints」设置本机输入 IPv4、UDP 端口和输出目标。保存后重启 Pinch。PICO 版输入接收头像切换通知，面捕仍来自 PICO 互联。自动端口使用本机 OSCQuery。手动指定输出端口时，有本机头像就沿用其参数布局，没有本机头像则直发原生全脸包。中继版输入接收面捕 OSC，默认端口为 9010，输出默认端口为 9000。仅将面捕数据发给可信设备。
+打开「设置」，在「界面语言」中选择简体中文或 English。切换立即生效并自动保存，不改变校准档案。
 
-Open **地址 / Endpoints** to set the local IPv4 address, UDP listening port and output destination. Save and restart Pinch. In PICO mode, the input receives avatar change notifications. Tracking still comes from PICO Connect. Auto uses local OSCQuery discovery. A manual output port uses the local avatar layout when available and sends native full-face packets otherwise. The OSC relay receives tracking on port 9010 and sends to port 9000 by default. Only send tracking data to trusted devices.
+在同一页设置本机输入 IPv4、UDP 端口和输出目标。输入和输出端口可分别设为 1–65535。PICO 版填 0 表示自动。保存后重启 Pinch。PICO 版输入接收头像切换通知，面捕仍来自 PICO 互联。自动端口使用本机 OSCQuery。手动指定输出端口时，有本机头像就沿用其参数布局，没有本机头像则直发原生全脸包。中继版输入接收面捕 OSC，默认端口为 9010，输出默认端口为 9000。仅将面捕数据发给可信设备。
+
+Open **设置** (Settings) and select **English** under **界面语言** (Language). Pinch remembers your choice immediately and keeps your calibration.
+
+Use **Settings** to set the local IPv4 address, UDP listening port and output destination. Choose ports from 1 to 65535 or enter 0 for Auto in PICO mode. Save and restart Pinch. In PICO mode, the input receives avatar change notifications. Tracking still comes from PICO Connect. Auto uses local OSCQuery discovery. A manual output port uses the local avatar layout when available and sends native full-face packets otherwise. The OSC relay receives tracking on port 9010 and sends to port 9000 by default. Only send tracking data to trusted devices.
