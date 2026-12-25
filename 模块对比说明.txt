@@ -1,0 +1,24 @@
+Pinch · PICO VRCFT 模块对比版
+
+比较模块
+  旧版  PICO 官方 PICO Space Pro FT Module 1.0.0
+  新版  PICO 官方 PICO Space Pro FT Module 1.0.1
+
+实时页的版本按钮会显示当前版本和可切换到的版本。单击后，Pinch 会先退出当前模块，再启动另一版本。两版 ModuleId 相同，不会同时运行。
+
+两种模块使用相同的 PICO 互联输入、Pinch 表情映射、校准资料和输出设置。切换模块不会清除或重置校准。要录制对比视频，可保持同一头像、场景、头显佩戴位置和表情动作，在两版各录制一段。
+
+使用前
+  1. 解压本压缩包，保留 Pinch 文件夹及其中的 _internal 文件夹。
+  2. 在 PICO 互联开启眼动与面部追踪，并选择 VRCFT 兼容模式。
+  3. 关闭 VRCFaceTracking 桌面程序及其他正在运行的面捕输出程序。Pinch 会在自己的采集进程中启动所选版本。
+  4. 双击「启动-模块对比.cmd」或 Pinch\Pinch.exe。
+  5. 进入 VRChat 并启用 OSC。等 Pinch 显示已连接后再开始录制。
+
+切换时，采集会短暂停止。等实时画面恢复并稳定后继续录制。程序会记住上次选择的版本，下次启动时继续使用。
+
+两个模块包与版本对应关系
+  modules\1.0.0 来自 Pinch 当前已发布版本内置的 PICO 模块，版本信息为 1.0.0。
+  modules\1.0.1 来自你提供的 PICO-Space-Pro-VRCFT-1.0.1.zip。
+
+若面捕无法启动，请确认 PICO 互联已连接、兼容模式已开启，并检查是否仍有 VRCFaceTracking 或其他面捕程序正在运行。

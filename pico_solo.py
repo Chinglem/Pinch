@@ -2,13 +2,24 @@ import json, ctypes, math, mmap, os, shutil, socket, struct, subprocess, tempfil
 from pathlib import Path
 from output_vrcft import mapping_loop
 from headset import pico
+import osc_settings
 from avatar_bits import flatten_parameter_types
 from pinch_osc import _message, _boolean, _bundle, face_blob_packet
 from collections import deque
 
 ROOT=Path(__file__).resolve().parent
 LOCAL=Path(os.environ['LOCALAPPDATA'])/'PicoSolo'
+MODULE_ID='f3df57d5-1c5b-887d-abb0-be555e14bf09'
+MODULE_VERSIONS=('1.0.0','1.0.1')
+MODULE_VERSION_FILE=LOCAL/'module-version.json'
 OSC_PARAMETER_ROOT='/avatar/parameters/'
+
+def selected_module_version():
+    try:
+        version=json.loads(MODULE_VERSION_FILE.read_text('utf8'))['version']
+    except (OSError,ValueError,KeyError,TypeError):
+        return '1.0.0'
+    return version if version in MODULE_VERSIONS else '1.0.0'
 
 def connection_update(line):
     """Decode one snapshot from the dedicated VRCFT OSCQuery process."""
@@ -31,6 +42,14 @@ def connection_update(line):
     # accepts the parameter tree when the identity is unavailable.
     return port,avatar_id,types,full_face,'未检测到兼容的面部参数'
 
+
+def route_endpoint(update,osc):
+    # A manual receiver can use native face packets without a local OSCQuery server.
+    port=osc['output_port']
+    if not port:return update
+    if update[0] is None:
+        return port,None,{},True,'手动直发'
+    return (port,*update[1:])
 
 def _channel(key):
     try:
@@ -161,27 +180,38 @@ class JawContact:
         row['JawOpen']*=1-t
 
 class Session:
-    def __init__(self):
+    def __init__(self,module_version='1.0.0'):
+        if module_version not in MODULE_VERSIONS:
+            raise ValueError('不支持的 PICO VRCFT 模块版本。')
         LOCAL.mkdir(exist_ok=True)
+        module_dir=ROOT/'modules'/module_version
+        metadata_path=module_dir/'module.json'
+        module_path=module_dir/'VRCFTPicoModule.dll'
+        try:
+            metadata=json.loads(metadata_path.read_text('utf8'))
+        except (OSError,ValueError) as exc:
+            raise FileNotFoundError(f'缺少 PICO VRCFT {module_version} 模块文件。') from exc
+        if (metadata.get('Version')!=module_version or metadata.get('ModuleId')!=MODULE_ID or
+                metadata.get('DllFileName')!='VRCFTPicoModule.dll' or not module_path.is_file()):
+            raise FileNotFoundError(f'PICO VRCFT {module_version} 模块文件不完整。')
+        self.module_version=module_version
+        self.osc=osc_settings.load(LOCAL,True)
         self.tmp=tempfile.TemporaryDirectory(prefix='PicoSolo-',ignore_cleanup_errors=True)
         self.dir=Path(self.tmp.name)
         for f in (ROOT/'host').iterdir():
-            if f.is_file() and f.suffix in ('.dll','.ini','.json','.exe'):
+            if f.is_file() and f.name!='VRCFTPicoModule.dll' and f.suffix in ('.dll','.ini','.json','.exe'):
                 shutil.copyfile(f,self.dir/f.name)
         runtime=ROOT/'host'/'runtime'
         if runtime.is_dir():
             shutil.copytree(runtime,self.dir,dirs_exist_ok=True)
-        module='VRCFTPicoModule.dll'
-        if not (self.dir/module).exists():
-            source=Path(os.environ['APPDATA'])/'VRCFaceTracking/CustomLibs/f3df57d5-1c5b-887d-abb0-be555e14bf09'/module
-            if not source.is_file():
-                raise FileNotFoundError('请先通过官方渠道安装 PICO 面捕模块，或将合法取得的 VRCFTPicoModule.dll 放在 host 目录。')
-            shutil.copyfile(source,self.dir/module)
+        shutil.copyfile(module_path,self.dir/'VRCFTPicoModule.dll')
         self.csv=self.dir/'SpaceProRaw.csv'
         self.mem=mmap.mmap(-1,512,tagname='PicoSoloTemplateV1')
         self.mem[:]=bytes(512)
         self.frames=deque(maxlen=3)
         self.settings=True,.92,True,0.
+        self.speech_config=None
+        self.speech_mode=''
         self.contact=JawContact()
         self.send=True
         self.report=['','']
@@ -193,9 +223,10 @@ class Session:
         self.status='正在连接 PICO'
         self.count=0
         self.samples=0
-        self.groups=(1.,)*14
+        self.configure_groups((1.,)*15)
         self.proc=None
         self.query_proc=None
+        self.closed=False
         self.threads=[threading.Thread(target=f,daemon=True) for f in (self.read,self.query,self.map,self.run)]
         for t in self.threads:t.start()
 
@@ -225,11 +256,11 @@ class Session:
         while not self.stop.is_set():
             try:
                 with open(LOCAL/'oscquery.log','wb') as log:
-                    self.query_proc=self.start_host(log,'--oscquery')
+                    self.query_proc=self.start_host(log,'--oscquery',self.osc['input_ip'],str(self.osc['input_port']))
                     if self.stop.is_set():return
                     for line in self.query_proc.stdout:
                         if self.stop.is_set():return
-                        update=connection_update(line.strip())
+                        update=route_endpoint(connection_update(line.strip()),self.osc)
                         if update!=self.endpoint:self.endpoint=update
             except (OSError,ValueError,KeyError,IndexError,TypeError,AttributeError) as exc:
                 self.status=str(exc)[:80]
@@ -243,8 +274,8 @@ class Session:
             self.stop.wait(3)
 
     def configure_groups(self,groups):
+        struct.pack_into('<I15f',self.mem,352,0x464D3031,*groups)
         self.groups=groups
-        struct.pack_into('<I14f',self.mem,352,0x464D3031,*groups)
 
     def map(self):
         mapping_loop(self,self.mem,self.stop,lambda:self.settings,self.report,lambda w,t:self.contact.mark(w*self.groups[0],t))
@@ -302,7 +333,7 @@ class Session:
                             elif not self.compatible or self.endpoint is not endpoint:self.status=reason
                             else:
                                 if self.native_face:
-                                    sock.sendto(face_blob_packet(channels),('127.0.0.1',port))
+                                    sock.sendto(face_blob_packet(channels),(self.osc['output_ip'],port))
                                     sent=True
                                 else:
                                     now=time.monotonic()
@@ -311,11 +342,11 @@ class Session:
                                         refresh=now+1.
                                     sent=False
                                     for packet in packets(channels,plan,previous,force=self.settings[2]):
-                                        sock.sendto(packet,('127.0.0.1',port))
+                                        sock.sendto(packet,(self.osc['output_ip'],port))
                                         sent=True
                                 self.count+=int(sent)
                                 kind='原生全脸包' if full_face else f'{len(plan[0])} 浮点  {len(plan[1])} 布尔  {len(plan[2])} 位参数'
-                                self.status=f'正在发送至 {port} · {kind}'
+                                self.status=f"OSC → {self.osc['output_ip']}:{port} · {kind}"
                 except (OSError,RuntimeError,ValueError) as e:self.status=str(e)[:48]
                 finally:
                     if self.proc:
@@ -325,9 +356,16 @@ class Session:
                 self.stop.wait(2)
 
     def close(self):
+        if self.closed:return
+        self.closed=True
         self.stop.set()
-        for proc in (self.proc,self.query_proc):
-            if proc:proc.kill()
-        for t in self.threads:t.join(1)
+        processes=tuple(p for p in (self.proc,self.query_proc) if p)
+        for proc in processes:
+            if proc.poll() is None:proc.kill()
+        for proc in processes:
+            try:proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                proc.kill();proc.wait()
+        for t in self.threads:t.join(3)
         self.mem.close()
         self.tmp.cleanup()

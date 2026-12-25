@@ -21,5 +21,5 @@ https://github.com/getsentry/sentry-dotnet/tree/6.0.0
 https://code.qt.io/cgit/pyside/pyside-setup.git/tree/?h=v6.8.3
 https://download.qt.io/archive/qt/6.8/6.8.3/
 • .NET 10 Runtime，见 https://github.com/dotnet/runtime
-• PICO 互联和 PICO 面捕模块（VRCFTPicoModule.dll）由 PICO 提供，遵循官方条款。便携版附带面捕模块，从源码构建时需从官方渠道获取。
+• PICO 互联和 PICO 面捕模块（VRCFTPicoModule.dll）由 PICO 提供，遵循官方条款。模块对比版附带 PICO 官方 VRCFTPicoModule.dll 1.0.0 和 1.0.1。
 https://bytedance.larkoffice.com/wiki/T98GwHdHPizpxJkpRaWcJAkEnMc

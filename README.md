@@ -4,13 +4,18 @@
 
 支持 **PICO 4 Pro** 和 **PICO Space Pro**。Pinch 通过 PICO 互联读取眼动和面部表情，校准后通过 OSC 发送给 VRChat。无需启动 VRCFaceTracking 桌面程序。
 
+模块对比版可在实时页切换 PICO 官方 VRCFT 模块 **1.0.0** 与 **1.0.1**。切换只更换模块 DLL，Pinch 校准和输出设置沿用同一份资料。使用时请保持 VRCFaceTracking 桌面程序关闭，避免与 Pinch 内置采集模块冲突。
+
 **[下载 Windows x64 便携版](https://github.com/Chinglem/Pinch/releases/latest)**　下载发布页中的 `Pinch-Windows-x64.zip`，完整解压后双击 `Pinch.exe`。请保留旁边的 `_internal` 文件夹。无需另装 Python 或 .NET。
 
-便携版内置 23 项校准预设。已有个人校准优先，可在「校准」页单独重录动作，或使用「恢复初始档案」还原内置动作。
+便携版内置 22 项校准预设，另可录制左右鼓腮和左右伸舌。已有个人校准优先，可在「校准」页单独重录动作，或使用「恢复初始档案」还原内置动作。
 
 - **嘴部校准**　分别校准露齿、张嘴、微笑和嘴角下垂。左右嘴角独立计算，张嘴时也能保留哭脸。
 - **实时调整**　查看采样和输出频率，调整整体或分项校准强度。开启插帧后，目标输出频率为 100 Hz，实际频率取决于设备和系统负载。
+- **说话口型增强**　在实时页启用后，Pinch 使用 Windows 默认麦克风估算语音口型，并增强对应的面捕嘴部表情。可调节声音强度；音频只在内存中短暂处理，不保存录音。此功能需要实时页的校准输出开关处于启用状态。
+- **实时表情预览**　实时页显示头显原始表情或校准后的输出，并显示左右眼开合比例。
 - **头像适配**　通过 OSCQuery 识别旧版参数、v2 参数及 Full Face Tracking，按头像声明选择输出方式。
+- **表情录制与重放**　在「录制与重放」页录下最长 60 秒的表情片段，逐帧对比校准前的头显原始值和校准后的输出值；可以拖动时间轴、切换参数条或双脸示意、保存 JSON 片段并再次打开。回放只用于本页检查，不会重复发送到 VRChat。
 
 ![Pinch 校准界面](docs/calibration.png)
 
@@ -47,7 +52,11 @@ py -3.12 -m pip install -r requirements.txt
 1. 在 PICO 互联中开启眼动与面捕，选择 VRCFT 兼容模式。退出其他面捕输出程序。
 2. 在 VRChat 中启用 OSC，加载支持面捕的头像。确认 Pinch 右上角显示「已连接」。
 3. 可直接使用内置动作，也可在「校准」页先录「自然放松」，再单独录制所需动作。闭嘴和龇牙各有左右两项歪嘴校准。摆好表情后按下校准按钮，程序只取按下时最新的一帧。松开按钮后保存，拖出按钮再松开可取消。
-4. 要增强哭脸，轻合双唇，放松下巴，左右嘴角自然下垂，校准「不开心 · 嘴角下垂」。如果笑时嘴张得过大，可分别重录「咧嘴笑 · 露齿」和「张嘴大笑」。
+4. 要增强哭脸，轻合双唇，放松下巴，左右嘴角自然下垂，校准「不开心 · 嘴角下垂」。如果笑时嘴张得过大，可分别重录「露齿笑」（上下牙轻轻合上，嘴角向两侧拉开并上扬）和「张嘴大笑」。
+
+5. 在「校准」里分别录制「左侧鼓腮」和「右侧鼓腮」。轻闭双唇，只鼓起对应一侧，保持下巴居中。需要时可重录「双侧鼓腮」。三项共用「高级设置」里的「鼓腮」强度。
+
+6. 舌头左右默认可用。PICO 只报告伸舌幅度，Pinch 根据伸舌时嘴角的横向偏移估算方向。如果正前方有偏移，先重录「伸舌」。要调整幅度，选择「舌头向左」或「舌头向右」，让嘴角稍微跟着舌尖移动。看到「可以校准」后点一次，按下时的一帧决定该侧的灵敏度。两侧可分开录制。估算方向只有左、中、右三档。切到左或右需稳定 40 毫秒，回中需稳定 60 毫秒。伸舌短暂丢失时保持原方向和幅度 120 毫秒，超过后回中并平滑收舌。
 
 ![单帧校准嘴角下垂](docs/frown.png)
 
@@ -79,6 +88,8 @@ py -3.12 test_vrcft_protocols.py
 py -3.12 test_pico_contact.py
 py -3.12 test_pinch_osc.py
 py -3.12 test_single_frame.py
+py -3.12 test_language.py
+py -3.12 test_osc_settings.py
 .\test_build_config.ps1
 ```
 
@@ -94,3 +105,13 @@ py -3.12 -m PyInstaller Pinch.spec
 Copyright © 2026 Shen。Pinch 原创部分采用 [MIT 许可证](LICENSE)。第三方组件沿用各自的许可，详见[第三方声明](THIRD_PARTY_NOTICES.txt)和 [licenses](licenses/)。
 
 PICO 互联及官方模块由 PICO 提供，源码仓库不包含其二进制文件。便携版附带 PICO 模块，仍需安装 PICO 互联。分发自行构建的程序前，请核对所附第三方组件的分发条款。Pinch 与 PICO、VRChat 和 VRCFaceTracking 均无官方隶属关系。
+
+## 语言与端口 / Language and ports
+
+打开「设置」，在「界面语言」中选择简体中文或 English。切换立即生效并自动保存，不改变校准档案。
+
+在同一页设置本机输入 IPv4、UDP 端口和输出目标。输入和输出端口可分别设为 1–65535。PICO 版填 0 表示自动。保存后重启 Pinch。PICO 版输入接收头像切换通知，面捕仍来自 PICO 互联。自动端口使用本机 OSCQuery。手动指定输出端口时，有本机头像就沿用其参数布局，没有本机头像则直发原生全脸包。中继版输入接收面捕 OSC，默认端口为 9010，输出默认端口为 9000。仅将面捕数据发给可信设备。
+
+Open **设置** (Settings) and select **English** under **界面语言** (Language). Pinch remembers your choice immediately and keeps your calibration.
+
+Use **Settings** to set the local IPv4 address, UDP listening port and output destination. Choose ports from 1 to 65535 or enter 0 for Auto in PICO mode. Save and restart Pinch. In PICO mode, the input receives avatar change notifications. Tracking still comes from PICO Connect. Auto uses local OSCQuery discovery. A manual output port uses the local avatar layout when available and sends native full-face packets otherwise. The OSC relay receives tracking on port 9010 and sends to port 9000 by default. Only send tracking data to trusted devices.
