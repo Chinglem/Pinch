@@ -1,11 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
+from pathlib import Path
 
 
 a = Analysis(
     ['pinch_pico.py'],
     pathex=[],
     binaries=[],
-    datas=[('host', 'host'), ('modules', 'modules'), ('templates', 'templates'), ('headset_data/PICOSpacePro', 'headset_data/PICOSpacePro'), ('meta70.txt', '.'), ('pinch.ico', '.'), ('THIRD_PARTY_NOTICES.txt', '.'), ('模块对比说明.txt', '.'), ('CHANGELOG.md', '.'), ('licenses', 'licenses'), ('LICENSE', '.'), ('README.md', '.')],
+    datas=[('host/*.dll', 'host'), ('host/PicoHost.runtimeconfig.json', 'host'), ('modules', 'modules'), ('templates', 'templates'), ('headset_data/PICOSpacePro', 'headset_data/PICOSpacePro'), ('meta70.txt', '.'), ('pinch.ico', '.'), ('THIRD_PARTY_NOTICES.txt', '.'), ('模块对比说明.txt', '.'), ('CHANGELOG.md', '.'), ('licenses', 'licenses'), ('LICENSE', '.'), ('README.md', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -38,6 +39,8 @@ coll = COLLECT(
     exe,
     a.binaries,
     a.datas,
+    # Package the repository default, never a developer's local host/config.ini.
+    [('host/config.ini', str(Path(SPECPATH) / 'config.default.ini'), 'DATA')],
     strip=False,
     upx=True,
     upx_exclude=[],

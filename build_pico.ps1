@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [string]$VrcftDir = "${env:ProgramFiles(x86)}\Steam\steamapps\common\VRCFaceTracking",
-    [string]$ModulePath = (Join-Path $PSScriptRoot 'modules\1.0.1\VRCFTPicoModule.dll')
+    [string]$ModulePath = (Join-Path $PSScriptRoot 'modules\1.0.1\VRCFTPicoModule.dll'),
+    [switch]$ResetConfig
 )
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or -not [Environment]::Is64BitProcess) {
@@ -57,7 +58,7 @@ try {
 
 Copy-Item -LiteralPath $libraries -Destination $out -Force
 Copy-Item -LiteralPath $module.FullName -Destination $out -Force
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'config.default.ini') -Destination (Join-Path $out 'config.ini') -Force
+& (Join-Path $PSScriptRoot 'scripts/Initialize-HostConfig.ps1') -DefaultConfig (Join-Path $PSScriptRoot 'config.default.ini') -Config (Join-Path $out 'config.ini') -Reset:$ResetConfig
 @{runtimeOptions=@{tfm='net10.0'; framework=@{name='Microsoft.NETCore.App'; version='10.0.0'}}} |
     ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $out 'PicoHost.runtimeconfig.json') -Encoding utf8NoBOM
 Write-Host "Built PicoHost in $out using .NET $($runtime.Version)"

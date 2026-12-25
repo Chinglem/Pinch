@@ -45,7 +45,7 @@ py -3.12 -m pip install -r requirements.txt
 .\build_pico.ps1 -VrcftDir 'D:\SteamLibrary\steamapps\common\VRCFaceTracking' -ModulePath 'D:\PICO\VRCFTPicoModule.dll'
 ```
 
-脚本使用 PowerShell 自带的 Roslyn 编译宿主，将本地依赖和默认配置复制到 `host/`。再次运行脚本会重写 `host/config.ini`。
+脚本使用 PowerShell 自带的 Roslyn 编译宿主，将本地依赖复制到 `host/`。首次构建时从 `config.default.ini` 创建 `host/config.ini`，后续构建保留已有文件。升级时可对照新默认值手动合并；如需丢弃本地修改并恢复默认值，在构建命令末尾加 `-ResetConfig`。这不会重置界面中的个人校准。
 
 ### 连接与校准
 
@@ -90,9 +90,10 @@ py -3.12 test_pinch_osc.py
 py -3.12 test_single_frame.py
 py -3.12 test_language.py
 py -3.12 test_osc_settings.py
+.\test_build_config.ps1
 ```
 
-如需在本机生成 Windows 程序，先完成宿主构建，再运行以下命令。生成的 `dist/Pinch/` 需要整目录保留，默认使用系统安装的 .NET 10 运行库。
+如需在本机生成 Windows 程序，先完成宿主构建，再运行以下命令。生成的 `dist/Pinch/` 需要整目录保留，默认使用系统安装的 .NET 10 运行库。打包时始终使用仓库的 `config.default.ini`，无需重置本机的宿主配置。
 
 ```powershell
 py -3.12 -m pip install PyInstaller==6.22.3
