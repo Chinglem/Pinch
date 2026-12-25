@@ -68,12 +68,15 @@ EN = {
     '正在读取头像':'Loading avatar', '等待头像参数':'Waiting for avatar parameters', 'VRChat 连接中断':'VRChat disconnected',
     '正在检测 VRChat':'Searching for VRChat', 'OSCQuery 正在重启':'Restarting OSCQuery',
     '正在连接 PICO':'Connecting to PICO', '已暂停发送':'Output paused', '手动直发':'Direct OSC',
+    '正在切换 VRCFT 模块':'Switching VRCFT module', '模块切换失败':'Module switch failed', '已恢复原模块。':'Restored the previous module.',
+    'VRCFT 模块 {} · 点击切换到 {}':'VRCFT module {} · switch to {}',
     '等待头显数据 · 请检查 PICO 互联':'Waiting for headset data. Check PICO Connect.',
     '采集启动失败，请关闭 VRCFT 并检查 PICO 互联':'Tracking failed. Close VRCFT and check PICO Connect.',
     '采集中断，正在重连':'Tracking interrupted. Reconnecting…',
     'PICO 面捕已在运行。':'PICO tracking is already running.',
     '请先通过官方渠道安装 PICO 面捕模块，或将合法取得的 VRCFTPicoModule.dll 放在 host 目录。':'Install the official PICO tracking module or place VRCFTPicoModule.dll in the host folder.',
     '快速上手':'Quick start', '连接头显':'Connect your headset', '连接 VRChat':'Connect to VRChat',
+    '模块对比':'Module comparison',
     '龇牙与张嘴':'Showing teeth and opening your mouth', 'Pinch  ·  作者 Shen':'Pinch  ·  by Shen',
     '第三方许可':'Third-party notices', '许可原文':'Licenses', '校准目录':'Calibration folder',
     '配置 VRCFT':'Configure VRCFT', '调整':'Tuning', '打开校准目录':'Open calibration folder',
@@ -111,6 +114,8 @@ EN = {
         'Use the presets or retake individual poses. Press to capture the latest frame and release to save. Restore presets resets all poses.',
     '露齿时让上下牙自然接触。张嘴一半时放松嘴唇。实时页会显示嘴部开合和嘴角上扬。':
         'Let your teeth touch lightly when showing them. Relax your lips when opening halfway. The Live tab shows jaw opening and smile.',
+    '实时页按钮可在 PICO 官方 VRCFT 模块 1.0.0 与 1.0.1 之间切换。切换会先停止当前模块再启动另一版，Pinch 校准与设置保持不变。为避免模块冲突，请关闭 VRCFaceTracking 桌面程序。':
+        'Use the Live tab button to switch between the official PICO VRCFT modules 1.0.0 and 1.0.1. Pinch calibration and settings stay the same. Close the VRCFaceTracking app to avoid module conflicts.',
     '打开 VRCFT 设置中的 OSC Send，将目标设为「设置」中的输入地址和端口（默认 127.0.0.1:9010）。VRCFT 会在头像报告 FullFaceTracking 时发送完整二进制面捕流；否则 Pinch 仍可接收普通表情 OSC。':
         'Set OSC Send in VRCFT to the input in Settings (default 127.0.0.1:9010). Pinch accepts FullFaceTracking packets and standard OSC parameters.',
     '启动 Pinch，再启动 VRChat 并启用 OSC。Pinch 会将解码、映射后的表情转发到设置中的输出目标（默认 VRChat 端口 9000）。若启用了旧版 SpaceBridge，请在 VRCFT 模块管理中停用它。':

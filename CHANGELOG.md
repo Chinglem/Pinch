@@ -9,6 +9,7 @@
 - 增加左右鼓腮、左右舌头方向校准。
 - 增加「说话口型增强」，从系统默认麦克风估算说话口型并增强嘴部动作。音频只在内存中短暂处理。
 - 单项校准可清除，清除后该动作恢复原始转发。
+- 实时页可切换随包附带的 PICO 官方 VRCFT 模块 1.0.0 和 1.0.1，并保留校准与设置。
 
 ### 调整
 
@@ -30,6 +31,7 @@
 - Added separate left and right cheek puff and tongue direction calibration.
 - Added speaking mouth enhancement using the Windows default microphone. Audio is processed briefly in memory.
 - Added per-expression calibration clearing with passthrough restored after clearing.
+- Added a Live tab switch between the bundled official PICO VRCFT modules 1.0.0 and 1.0.1 while keeping calibration and settings.
 
 ### Changed
 

@@ -1,0 +1,16 @@
+{
+  "UsageInstructions": "In PICO Connect on your PC, open Settings and select VRCFT compatibility mode for facial expressions. In VRCFaceTracking, open Module Registry, click +, and select this ZIP file. Restart VRCFaceTracking.\n\n在 PC 端 PICO 互联的设置中，将「表情模拟」切换至「VRCFT 兼容」。在 VRCFaceTracking 的「官方模块库」中点击「＋」，选择此 ZIP 文件，然后重启 VRCFaceTracking。",
+  "ModuleDescription": "This DLL enables EyeTracking&FaceTracking on PICO Space Pro and sends the tracking data to VRCFaceTracking through PICO Connect.\n\n此 DLL 支持 PICO Space Pro 的眼动追踪与面部捕捉，并通过 PICO 互联将追踪数据传输至 VRCFaceTracking。",
+  "Ratings": 0,
+  "Rating": 0,
+  "AuthorName": "PICO Official",
+  "Version": "1.0.0",
+  "ModuleName": "PICO Space Pro FT Module",
+  "Downloads": 88888,
+  "DllFileName": "VRCFTPicoModule.dll",
+  "InstallationState": 0,
+  "LastUpdated": "2026-12-02T00:00:00+08:00",
+  "ModuleId": "f3df57d5-1c5b-887d-abb0-be555e14bf09",
+  "ModulePageUrl": "https://bytedance.larkoffice.com/wiki/T98GwHdHPizpxJkpRaWcJAkEnMc",
+  "IsLocal": true
+}

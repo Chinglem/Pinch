@@ -5,7 +5,7 @@ a = Analysis(
     ['pinch_pico.py'],
     pathex=[],
     binaries=[],
-    datas=[('host', 'host'), ('templates', 'templates'), ('headset_data/PICOSpacePro', 'headset_data/PICOSpacePro'), ('meta70.txt', '.'), ('pinch.ico', '.'), ('THIRD_PARTY_NOTICES.txt', '.'), ('licenses', 'licenses'), ('LICENSE', '.'), ('README.md', '.')],
+    datas=[('host', 'host'), ('modules', 'modules'), ('templates', 'templates'), ('headset_data/PICOSpacePro', 'headset_data/PICOSpacePro'), ('meta70.txt', '.'), ('pinch.ico', '.'), ('THIRD_PARTY_NOTICES.txt', '.'), ('模块对比说明.txt', '.'), ('licenses', 'licenses'), ('LICENSE', '.'), ('README.md', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

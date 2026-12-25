@@ -9,7 +9,17 @@ from collections import deque
 
 ROOT=Path(__file__).resolve().parent
 LOCAL=Path(os.environ['LOCALAPPDATA'])/'PicoSolo'
+MODULE_ID='f3df57d5-1c5b-887d-abb0-be555e14bf09'
+MODULE_VERSIONS=('1.0.0','1.0.1')
+MODULE_VERSION_FILE=LOCAL/'module-version.json'
 OSC_PARAMETER_ROOT='/avatar/parameters/'
+
+def selected_module_version():
+    try:
+        version=json.loads(MODULE_VERSION_FILE.read_text('utf8'))['version']
+    except (OSError,ValueError,KeyError,TypeError):
+        return '1.0.0'
+    return version if version in MODULE_VERSIONS else '1.0.0'
 
 def connection_update(line):
     """Decode one snapshot from the dedicated VRCFT OSCQuery process."""
@@ -170,23 +180,31 @@ class JawContact:
         row['JawOpen']*=1-t
 
 class Session:
-    def __init__(self):
+    def __init__(self,module_version='1.0.0'):
+        if module_version not in MODULE_VERSIONS:
+            raise ValueError('不支持的 PICO VRCFT 模块版本。')
         LOCAL.mkdir(exist_ok=True)
+        module_dir=ROOT/'modules'/module_version
+        metadata_path=module_dir/'module.json'
+        module_path=module_dir/'VRCFTPicoModule.dll'
+        try:
+            metadata=json.loads(metadata_path.read_text('utf8'))
+        except (OSError,ValueError) as exc:
+            raise FileNotFoundError(f'缺少 PICO VRCFT {module_version} 模块文件。') from exc
+        if (metadata.get('Version')!=module_version or metadata.get('ModuleId')!=MODULE_ID or
+                metadata.get('DllFileName')!='VRCFTPicoModule.dll' or not module_path.is_file()):
+            raise FileNotFoundError(f'PICO VRCFT {module_version} 模块文件不完整。')
+        self.module_version=module_version
         self.osc=osc_settings.load(LOCAL,True)
         self.tmp=tempfile.TemporaryDirectory(prefix='PicoSolo-',ignore_cleanup_errors=True)
         self.dir=Path(self.tmp.name)
         for f in (ROOT/'host').iterdir():
-            if f.is_file() and f.suffix in ('.dll','.ini','.json','.exe'):
+            if f.is_file() and f.name!='VRCFTPicoModule.dll' and f.suffix in ('.dll','.ini','.json','.exe'):
                 shutil.copyfile(f,self.dir/f.name)
         runtime=ROOT/'host'/'runtime'
         if runtime.is_dir():
             shutil.copytree(runtime,self.dir,dirs_exist_ok=True)
-        module='VRCFTPicoModule.dll'
-        if not (self.dir/module).exists():
-            source=Path(os.environ['APPDATA'])/'VRCFaceTracking/CustomLibs/f3df57d5-1c5b-887d-abb0-be555e14bf09'/module
-            if not source.is_file():
-                raise FileNotFoundError('请先通过官方渠道安装 PICO 面捕模块，或将合法取得的 VRCFTPicoModule.dll 放在 host 目录。')
-            shutil.copyfile(source,self.dir/module)
+        shutil.copyfile(module_path,self.dir/'VRCFTPicoModule.dll')
         self.csv=self.dir/'SpaceProRaw.csv'
         self.mem=mmap.mmap(-1,512,tagname='PicoSoloTemplateV1')
         self.mem[:]=bytes(512)
@@ -208,6 +226,7 @@ class Session:
         self.configure_groups((1.,)*15)
         self.proc=None
         self.query_proc=None
+        self.closed=False
         self.threads=[threading.Thread(target=f,daemon=True) for f in (self.read,self.query,self.map,self.run)]
         for t in self.threads:t.start()
 
@@ -337,9 +356,16 @@ class Session:
                 self.stop.wait(2)
 
     def close(self):
+        if self.closed:return
+        self.closed=True
         self.stop.set()
-        for proc in (self.proc,self.query_proc):
-            if proc:proc.kill()
-        for t in self.threads:t.join(1)
+        processes=tuple(p for p in (self.proc,self.query_proc) if p)
+        for proc in processes:
+            if proc.poll() is None:proc.kill()
+        for proc in processes:
+            try:proc.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                proc.kill();proc.wait()
+        for t in self.threads:t.join(3)
         self.mem.close()
         self.tmp.cleanup()

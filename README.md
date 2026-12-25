@@ -4,6 +4,8 @@
 
 支持 **PICO 4 Pro** 和 **PICO Space Pro**。Pinch 通过 PICO 互联读取眼动和面部表情，校准后通过 OSC 发送给 VRChat。无需启动 VRCFaceTracking 桌面程序。
 
+模块对比版可在实时页切换 PICO 官方 VRCFT 模块 **1.0.0** 与 **1.0.1**。切换只更换模块 DLL，Pinch 校准和输出设置沿用同一份资料。使用时请保持 VRCFaceTracking 桌面程序关闭，避免与 Pinch 内置采集模块冲突。
+
 **[下载 Windows x64 便携版](https://github.com/Chinglem/Pinch/releases/latest)**　下载发布页中的 `Pinch-Windows-x64.zip`，完整解压后双击 `Pinch.exe`。请保留旁边的 `_internal` 文件夹。无需另装 Python 或 .NET。
 
 便携版内置 22 项校准预设，另可录制左右鼓腮和左右伸舌。已有个人校准优先，可在「校准」页单独重录动作，或使用「恢复初始档案」还原内置动作。

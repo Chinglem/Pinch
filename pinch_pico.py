@@ -4,7 +4,7 @@ from pathlib import Path
 from localization import translate
 from PySide6.QtWidgets import QWidget
 from pinch import Window, Toggle, QApplication, QMessageBox, STYLE, btn, lab, card, line, layout, slider, read, write, POSES
-from pico_solo import Session, LOCAL
+from pico_solo import Session, LOCAL, MODULE_VERSIONS, MODULE_VERSION_FILE, selected_module_version
 import output_vrcft as mapping
 import speech
 from microphone import Microphone
@@ -92,10 +92,64 @@ class PinchPico(Window):
         self.mic_error=False
         self.pause=btn('暂停输出',self.toggle)
         a.itemAt(a.count()-1).layout().insertWidget(2,self.pause)
+        self.module_version=self.relay.module_version
+        self.module_button=btn('',self.switch_module)
+        a.itemAt(a.count()-1).layout().insertWidget(3,self.module_button)
+        self.update_module_label()
+
+    def switch_module(self):
+        if not self.module_button.isEnabled():return
+        old=self.relay
+        previous=old.module_version
+        target=MODULE_VERSIONS[1] if previous==MODULE_VERSIONS[0] else MODULE_VERSIONS[0]
+        sending=old.send
+        self.module_button.setEnabled(False)
+        self.status.setText(self.text_for('正在切换 VRCFT 模块'))
+        old.close()
+        try:
+            relay=Direct(target)
+        except (OSError,ValueError) as exc:
+            try:
+                self.relay=Direct(previous)
+                self.relay.send=sending
+                self.configure()
+                self.rate_counts=(self.relay.samples,self.relay.count)
+                self.graph.points.clear()
+            except (OSError,ValueError) as restore_exc:
+                self.relay=old
+                QMessageBox.critical(self,self.text_for('模块切换失败'),str(restore_exc))
+                self.module_button.setEnabled(True)
+                self.update_module_label()
+                self.close()
+                return
+            self.module_button.setEnabled(True)
+            self.update_pause()
+            self.update_module_label()
+            QMessageBox.warning(self,self.text_for('模块切换失败'),self.text_for('已恢复原模块。')+'\n'+str(exc))
+            return
+        self.relay=relay
+        self.module_version=target
+        self.relay.send=sending
+        try:
+            write(MODULE_VERSION_FILE,{'version':target})
+            self.configure()
+        except OSError:
+            pass
+        self.rate_counts=(self.relay.samples,self.relay.count)
+        self.graph.points.clear()
+        self.module_button.setEnabled(True)
+        self.update_pause()
+        self.update_module_label()
+
+    def update_module_label(self):
+        if hasattr(self,'module_button'):
+            target=MODULE_VERSIONS[1] if self.module_version==MODULE_VERSIONS[0] else MODULE_VERSIONS[0]
+            self.module_button.setText(self.text_for('VRCFT 模块 {} · 点击切换到 {}').format(self.module_version,target))
 
     def apply_language(self):
         super().apply_language()
         self.update_pause()
+        self.update_module_label()
 
     def toggle(self):
         self.relay.send=not self.relay.send
@@ -345,6 +399,7 @@ class PinchPico(Window):
         b=card(a,26)
         b.addWidget(lab('快速上手','title'))
         for h,t in [('连接头显','在 PICO 互联中开启眼动和面捕，选择 VRCFT 兼容模式。保持 VRCFaceTracking 和其他面捕程序关闭。'),
+                    ('模块对比','实时页按钮可在 PICO 官方 VRCFT 模块 1.0.0 与 1.0.1 之间切换。切换会先停止当前模块再启动另一版，Pinch 校准与设置保持不变。为避免模块冲突，请关闭 VRCFaceTracking 桌面程序。'),
                     ('连接 VRChat','启用 OSC 并加载兼容 VRCFaceTracking 的头像。Pinch 会按 OSCQuery 选择旧版参数、v2 参数或 Full Face 二进制协议。'),
                     ('校准','可直接使用内置校准，也可以按动作单独重录。按下校准时取最新一帧，松开保存。「恢复初始档案」可还原内置动作。'),
                     ('龇牙与张嘴','露齿时让上下牙自然接触。张嘴一半时放松嘴唇。实时页会显示嘴部开合和嘴角上扬。')]:
@@ -371,14 +426,16 @@ def main():
         QMessageBox.information(None,'Pinch',translate('PICO 面捕已在运行。',english))
         return
     try:
-        relay=Direct()
+        relay=Direct(selected_module_version())
     except OSError as e:
         QMessageBox.critical(None,'Pinch',translate(str(e),english))
         return
+    win=None
     try:
         win=PinchPico(relay)
         win.show()
         app.exec()
-    finally:relay.close()
+    finally:
+        (win.relay if win else relay).close()
 
 if __name__=='__main__':main()
