@@ -1,14 +1,31 @@
 import json,math,struct,time
 from pathlib import Path
-from template_map import Mapper
+from template_map import Mapper,region
 from headset import names
 from standard_template import ramp,standard,combos,load_samples,TeethHold
 reference=standard['poses'].copy()
+# The fitted template carries a lowered-brow offset even in its neutral pose.
+# Remove that shared offset so relaxed tracking starts with relaxed brows while
+# preserving each expression's brow movement relative to neutral.
+for side in 'LR':
+    key='BrowLowerer'+side
+    neutral=reference['自然放松'].get(key,0.)
+    for pose in reference.values():
+        if key in pose:pose[key]=max(0.,pose[key]-neutral)
+# Retain the negative example to prevent lip rolls from triggering a frown.
+reference['抿嘴']=reference['自然放松'].copy()
+# Use one closed grin for the mouth and retain the original smile's eye targets.
+reference['咧嘴笑']={k:combos['poses']['呲牙笑'][k] if region(k)=='mouth' else v
+                 for k,v in reference['咧嘴笑'].items()}
 unhappy=reference['自然放松'].copy()
 for side in 'LR':
     unhappy['LipCornerDepressor'+side]=.58
     unhappy['LowerLipDepressor'+side]=.08
 reference['嘴角下沉']=unhappy
+for pose,side in (('左侧鼓腮','L'),('右侧鼓腮','R')):
+    target=reference['自然放松'].copy()
+    target['CheekPuff'+side]=standard['poses']['鼓腮']['CheekPuff'+side]
+    reference[pose]=target
 SIDE_POSES=('嘴向左','嘴向右','呲牙向左歪嘴','呲牙向右歪嘴')
 for pose in SIDE_POSES:
     target=(combos['poses'] if pose.startswith('呲牙') else standard['poses'])[pose]
@@ -24,6 +41,33 @@ for pose,weights in preset.get('poses',{}).items():
 data=dict(reference=reference,samples=samples)
 mapper=Mapper(data['reference'],data['samples'])
 teeth_contact=mapper.contact
+TONGUE_SIDES={'舌头向左':-1,'舌头向右':1}
+
+def tongue_offset(row, rows):
+    base=rows.get('伸舌') or rows['自然放松']
+    if base['TongueOut']<=.06:base=rows['自然放松']
+    return (row['MouthRight']-row['MouthLeft'])-(base['MouthRight']-base['MouthLeft'])
+
+def tongue_hint(pose, row, rows):
+    if row.get('TongueOut',0)<.10:return '请稍微伸出舌头'
+    amount=TONGUE_SIDES[pose]*tongue_offset(row,rows)
+    if amount<-.018:return '方向相反，请换到另一侧'
+    if amount<.018:return '请让嘴角跟着舌尖稍微移动'
+    return ''
+
+def tongue_x(row, rows):
+    if row.get('TongueOut',0)<=.06:return 0.
+    x=tongue_offset(row,rows)
+    pose='舌头向左' if x<0 else '舌头向右'
+    anchor=rows.get(pose)
+    # Recheck saved side samples if the user recalibrates straight extension.
+    if anchor and not tongue_hint(pose,anchor,rows):
+        span=abs(tongue_offset(anchor,rows))
+        dead=min(.045,max(.006,span*.18))
+        extension=min(.38,anchor['TongueOut'])
+    else:
+        dead,span,extension=.035,.21,.38
+    return TONGUE_SIDES[pose]*ramp(row['TongueOut'],.06,extension)*ramp(abs(x),dead,span)
 def smile_weight(row):
     # Measure both corners relative to the user's relaxed face and grin.
     def corners(r):return (r['MouthSmile_L']+r['MouthSmile_R'])/2
@@ -59,7 +103,7 @@ def independent(row,mix,continuous=False):
                 w[name]=w[name]*(1-side)+side*min(w[name],smile)
 
     w['TongueOut']=row['TongueOut'] # for diagnostics only; the bridge ignores this slot
-    w['JawDrop']=jaw+(w['JawDrop']-jaw)*influence
+    w['JawDrop']=w['JawDrop']+(jaw-w['JawDrop'])*influence
     if continuous:
         # Keep the jaw independent of changes in the nearest smile pose.
         grin=smile_weight(row)
@@ -190,7 +234,11 @@ def mapping_loop(src,mem,stop,get_settings,report,contact_state=None):
                 weights=center_cheeks(weights,boost)
                 if not boost:weights["CheekSuckL"]=weights["CheekSuckR"]=0.
                 if hold.engaged and weights["JawDrop"]<.015:weights["JawDrop"]=0.
+                # A short wink must reach its endpoint even with interpolation.
+                if contact_state is None:weights=weights.copy()
+                mapper.restore_eye_closure(row,weights)
                 struct.pack_into('<f',mem,320,mix)
+                struct.pack_into('<f',mem,428,tongue_x(row,mapper.samples))
                 mem[:296]=struct.pack('<qq70f',time.time_ns(),int(time.time()*1000),*[weights[k] for k in names])
                 if contact_state is not None:contact_state(weights['_contact'],now)
                 sent+=1
