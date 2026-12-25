@@ -4,15 +4,15 @@ import json
 import socket
 
 def defaults(direct):
-    return dict(input_ip='127.0.0.1',input_port=0 if direct else 9010,
-                output_ip='127.0.0.1',output_port=0 if direct else 9000)
+    return dict(input_ip='127.0.0.1',input_port=9001,
+                output_ip='127.0.0.1',output_port=9000)
 
 def validate(data,direct):
     result={}
     for side in ('input','output'):
         ip=IPv4Address(str(data[side+'_ip']).strip())
         port=data[side+'_port']
-        if type(port)!=int or not (0 if direct else 1)<=port<=65535:
+        if type(port)!=int or not 1<=port<=65535:
             raise ValueError
         if ip.is_multicast or ip.is_reserved or (ip.is_unspecified and side=='output'):
             raise ValueError
@@ -25,7 +25,12 @@ def validate(data,direct):
 
 def load(directory,direct):
     try:
-        return validate(json.loads((directory/'osc.json').read_text('utf8')),direct)
+        data=json.loads((directory/'osc.json').read_text('utf8'))
+        if data.get('input_port') in (0,9010):
+            data['input_port']=9001
+        if data.get('output_port')==0:
+            data['output_port']=9000
+        return validate(data,direct)
     except (ValueError,KeyError,TypeError,OSError):
         return defaults(direct)
 

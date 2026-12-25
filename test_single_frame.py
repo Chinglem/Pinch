@@ -27,8 +27,13 @@ def test_calibration():
         win.page(win.calibration_page)
         win.show()
         app.processEvents()
+        win.page(2)
+        assert win.group_names[12]=='舌头控制'
+        win.page(win.calibration_page)
         pose='嘴角下沉'
         win.list.setCurrentRow(win.poses.index(pose))
+        assert win.record.text() in ('立即校准','重新校准')
+        assert win.next_record.text()=='校准并切换到下一个'
         frame=dict(mapping.data['samples']['自然放松'],MouthFrown_L=.33,MouthFrown_R=.20)
         button=win.record
         relay.frames.append((time.monotonic(),frame,{}))
@@ -37,6 +42,13 @@ def test_calibration():
         relay.frames.append((time.monotonic(),dict(frame,MouthFrown_L=.03),{}))
         QTest.mouseRelease(button,Qt.LeftButton)
         assert json.loads(win.profile.read_text('utf8'))[1][pose]==frame
+        next_pose=win.poses[win.poses.index(pose)+1]
+        win.list.setCurrentRow(win.poses.index(next_pose))
+        relay.frames.append((time.monotonic(),dict(frame,MouthFrown_L=.24),{}))
+        QTest.mousePress(win.next_record,Qt.LeftButton)
+        QTest.mouseRelease(win.next_record,Qt.LeftButton)
+        assert win.list.currentRow()==win.poses.index(next_pose)+1
+        assert next_pose in json.loads(win.profile.read_text('utf8'))[1]
         saved=win.profile.read_bytes()
         QTest.mousePress(button,Qt.LeftButton)
         QTest.mouseRelease(button,Qt.LeftButton,pos=QPoint(-10,-10))

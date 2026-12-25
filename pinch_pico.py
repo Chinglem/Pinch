@@ -2,9 +2,13 @@
 import sys, os, ctypes, time
 from pathlib import Path
 from localization import translate
-from pinch import Window, QApplication, QMessageBox, STYLE, btn, lab, card, line, read, write, POSES
+from PySide6.QtWidgets import QWidget
+from pinch import Window, Toggle, QApplication, QMessageBox, STYLE, btn, lab, card, line, layout, slider, read, write, POSES
 from pico_solo import Session, LOCAL
 import output_vrcft as mapping
+import speech
+from microphone import Microphone
+from live_faces import Bars, TemplateFace, compare
 
 class Direct(Session):
     @property
@@ -44,7 +48,48 @@ class PinchPico(Window):
     def home(self,a):
         super().home(a)
         self.caption.hide()
+        self.live_compare=compare
+        self.live_faces=Bars()
+        self.live_faces.show_faces=True
+        self.live_faces.single=0
+        self.live_faces.setMinimumWidth(180)
+        self.live_faces.setMinimumHeight(150)
+        panel=self.home_panel
+        old=panel.layout()
+        items=[]
+        while old.count():
+            items.append(old.takeAt(0))
+        holder=QWidget()
+        outer=layout(holder,h=True,gap=14)
+        controls=QWidget()
+        control_layout=layout(controls)
+        for item in items:
+            if item.layout():
+                control_layout.addLayout(item.layout())
+            elif item.widget():
+                control_layout.addWidget(item.widget())
+        outer.addWidget(controls,1)
+        outer.addWidget(self.live_faces,0)
+        old.addWidget(holder)
         self.graph.device='实时数据'
+        self.graph.eye_tracking=True
+        self.visemes_toggle=Toggle('说话口型增强')
+        self.visemes_toggle.setChecked(self.cfg.get('visemes_enabled',False))
+        self.visemes_toggle.setToolTip(self.text_for('根据麦克风中的声音估算口型并增强表情。音频只在内存中短暂处理，不保存录音。'))
+        self.visemes_value=lab('','dim')
+        self.visemes_value.setFixedWidth(44)
+        self.visemes_strength=slider('声音强度',self.cfg.get('visemes_strength',300),self.visemes_value)
+        self.visemes_strength.setRange(100,500)
+        self.visemes_strength.setValue(self.cfg.get('visemes_strength',300))
+        self.visemes_strength.setEnabled(self.visemes_toggle.isChecked())
+        self.visemes_toggle.toggled.connect(self.visemes_strength.setEnabled)
+        self.visemes_note=lab('关闭','dim')
+        self.visemes_note.setFixedWidth(112)
+        a.insertLayout(1,line(lab('说话口型增强','h'),self.visemes_toggle,
+                              lab('声音强度'),self.visemes_strength,self.visemes_value,
+                              lab('口型状态'),self.visemes_note))
+        self.mic=None
+        self.mic_error=False
         self.pause=btn('暂停输出',self.toggle)
         a.itemAt(a.count()-1).layout().insertWidget(2,self.pause)
 
@@ -59,6 +104,16 @@ class PinchPico(Window):
     def update_pause(self):
         self.pause.setText(self.text_for('暂停输出' if getattr(self.relay,'send',True) else '继续输出'))
 
+    def advanced(self,a):
+        super().advanced(a)
+        for toggle,_ in self.groups:
+            if toggle.text()=='舌头控制':
+                toggle.setToolTip(self.text_for('调整舌头左右方向输出强度。'))
+
+    def create_pose_preview(self):
+        self.template_face=TemplateFace(mapping.reference, mapping.TONGUE_SIDES)
+        return self.template_face
+
     def calibration(self,a):
         super().calibration(a)
         self.source_label.hide()
@@ -66,6 +121,8 @@ class PinchPico(Window):
         self.snapshot=None
         self.direction_hint=lab('','dim'); self.direction_hint.hide(); a.insertWidget(1,self.direction_hint)
         self.record.pressed.connect(self.take_snapshot)
+        self.next_record.pressed.connect(self.take_snapshot)
+        self.next_record.released.connect(self.start_next)
         self.progress.hide()
         self.abort.hide()
 
@@ -142,6 +199,13 @@ class PinchPico(Window):
         self.progress.hide()
         QApplication.beep()
 
+    def start_next(self):
+        current=self.list.currentRow()
+        self.start()
+        if self.list.currentRow()==current and self.msg.text()==self.text_for('已保存当前帧'):
+            if current+1<self.list.count():
+                self.list.setCurrentRow(current+1)
+
     def restore(self):
         if self.job:return
         if QMessageBox.question(self,self.text_for('恢复初始档案'),self.text_for('用内置动作替换你的所有表情校准？'))!=QMessageBox.Yes:return
@@ -163,13 +227,59 @@ class PinchPico(Window):
 
     def configure(self):
         self.relay.settings=(self.power.isChecked(),self.master.value()/100,self.interp.isChecked(),0.)
+        enabled=self.power.isChecked() and self.visemes_toggle.isChecked() and self.master.value()>0
+        if enabled:
+            audio=self.audio_level()
+        else:
+            audio=None
+            if self.mic is not None:self.mic.close();self.mic=None
+            self.visemes_note.setText(self.text_for('关闭'))
+        options={'gate':8,'sim':100,'hold_ms':120,'opening':100,'lips':100,'smile':85}
+        self.relay.speech_config=(
+            *speech.DEFAULT,self.visemes_strength.value()/100,audio,options
+        ) if enabled else None
         groups=tuple(s.value()/100 if t.isChecked() else 0 for t,s in self.groups)
         # Keep the bridge's lip-roll slot on native passthrough. Eyelids stay at 14.
         groups=groups[:-1]+(0.,groups[-1])
+        if enabled:
+            groups=tuple(0. if i in (1,3) else value for i,value in enumerate(groups))
         if groups!=self.relay.groups:self.relay.configure_groups(groups)
+
+    def audio_level(self):
+        try:
+            if self.mic is None:self.mic=Microphone()
+            level,shape=self.mic.read()
+            self.mic_error=False
+            mode=getattr(self.relay,'speech_mode','') if level>0.08 else ''
+            self.visemes_note.setText(self.text_for(mode) if mode else
+                                      self.text_for('音量 {:.0%}').format(level))
+            return level,shape,time.monotonic()
+        except OSError as exc:
+            if self.mic is not None:self.mic.close();self.mic=None
+            self.mic_error=True
+            self.visemes_note.setText(self.text_for('麦克风不可用'))
+            self.visemes_note.setToolTip(str(exc))
+            self.status.setToolTip(str(exc))
+            return None
 
     def live(self):
         return bool(self.relay.frames and time.monotonic()-self.relay.frames[-1][0]<.15)
+
+    def preview_face(self,raw,output):
+        calibrated=self.power.isChecked()
+        # PICO supplies extension, with lateral direction inferred by the output mapper.
+        direction=0.
+        if {'TongueOut','MouthLeft','MouthRight'} <= raw.keys():
+            anchors=self.rows if '自然放松' in self.rows else mapping.data['samples']
+            direction=mapping.tongue_x(raw,anchors)
+        self.live_faces.single=int(calibrated)
+        self.live_faces.pairs=self.live_compare(raw,output,direction)
+        self.live_faces.lids=tuple(
+            (output.get('EyeOpen'+side,opened),output.get('EyeWide'+side,wide))
+            if calibrated else (opened,wide)
+            for side,opened,wide in (
+                (side,raw.get('Openness_'+side[0],1.-raw.get('EyeBlink_'+side[0],0.)),
+                 raw.get('EyeWide_'+side[0],0.)) for side in ('Left','Right')))
 
     def update_graph(self):
         if self.stack.currentIndex()==self.calibration_page:self.update_direction_hint()
@@ -182,6 +292,21 @@ class PinchPico(Window):
             self.rate_at=now
         row=r.row
         port,_,_,_,reason=r.endpoint
+        live=self.live()
+        raw=r.frames[-1][1] if live else {}
+        if live:
+            left=raw.get('Openness_L',1.-raw.get('EyeBlink_L',0.))
+            right=raw.get('Openness_R',1.-raw.get('EyeBlink_R',0.))
+            if self.power.isChecked():
+                left=row.get('EyeOpenLeft',left)
+                right=row.get('EyeOpenRight',right)
+            left=max(0.,min(1.,left));right=max(0.,min(1.,right))
+        else:
+            left=right=None
+        if live:
+            self.preview_face(raw,row)
+        else:
+            self.live_faces.pairs=None
         if not self.live() or not row:
             state='面捕没有数据'
         elif port is None:
@@ -196,10 +321,25 @@ class PinchPico(Window):
         self.status.setToolTip(self.text_for(reason if not port else r.status))
         self.graph.device='实时数据'
         point=None
-        if self.live() and row:
-            point=row.get('JawOpen',0),max(row.get('MouthCornerPull'+side,0) for side in ('Left','Right'))
+        if live and row:
+            point=(row.get('JawOpen',0),
+                   max(row.get('MouthCornerPull'+side,0) for side in ('Left','Right')),
+                   left,right)
         self.graph.points.append(point)
         self.graph.update()
+        self.live_faces.update()
+
+    def finish_tick(self):
+        super().finish_tick()
+        cfg=dict(self.cfg,visemes_enabled=self.visemes_toggle.isChecked(),
+                 visemes_strength=self.visemes_strength.value())
+        if cfg!=self.cfg:
+            try:write(self.settings_dir/'settings.json',cfg);self.cfg=cfg
+            except OSError:self.status.setText(self.text_for('设置保存失败'))
+
+    def closeEvent(self,event):
+        if self.mic is not None:self.mic.close();self.mic=None
+        super().closeEvent(event)
 
     def help(self,a):
         b=card(a,26)

@@ -24,7 +24,6 @@ public sealed class SpaceBridge:ExtTrackingModule {
         U.MouthClosed or U.MouthRaiserUpper or U.MouthRaiserLower => 9,
         U.BrowInnerUpLeft or U.BrowInnerUpRight or U.BrowOuterUpLeft or U.BrowOuterUpRight => 10,
         U.BrowLowererLeft or U.BrowLowererRight or U.BrowPinchLeft or U.BrowPinchRight => 11,
-        U.CheekSquintLeft or U.CheekSquintRight or U.NoseSneerLeft or U.NoseSneerRight => 12,
         _ => 13
     };
     public override (bool SupportsEye,bool SupportsExpression) Supported => (true,true);
@@ -126,7 +125,7 @@ public sealed class SpaceBridge:ExtTrackingModule {
             Set(U.BrowPinchRight,w[1]);Set(U.BrowLowererRight,w[1]);
         }
         if(face){
-            ApplyTongueX(tongueX,mix,Environment.TickCount64);
+            ApplyTongueX(tongueX,mix*(custom?groups[12]:1f),Environment.TickCount64);
             Set(U.JawOpen,w[24]);Set(U.JawLeft,w[25]);Set(U.JawRight,w[26]);Set(U.JawForward,w[27]);
             Set(U.MouthClosed,w[50]);
             Set(U.MouthUpperLeft,w[53]);Set(U.MouthLowerLeft,w[53]);

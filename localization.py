@@ -44,7 +44,18 @@ EN = {
     '张嘴':'Jaw open', '下巴左右':'Jaw shift', '下巴前伸':'Jaw forward', '嘴巴左右':'Lip shift',
     '微笑':'Smile', '嘴角下沉':'Frown', '露齿与咧嘴':'Grin', '嘟嘴':'Pucker', '鼓腮':'Puff cheeks',
     '闭唇与抬唇':'Lip lift', '抬眉':'Brow lift', '皱眉':'Brow knit', '提颊与皱鼻':'Scrunch',
-    '恢复初始档案':'Restore presets', '立即校准':'Calibrate', '重新校准':'Recalibrate', '取消':'Cancel',
+    '恢复初始档案':'Restore presets', '立即校准':'Calibrate', '重新校准':'Recalibrate',
+    '校准并切换到下一个':'Calibrate and move to next', '取消':'Cancel',
+    '舌头控制':'Tongue control',
+    '调整舌头左右方向输出强度。':'Adjust inferred left and right tongue output.',
+    '声音转口型':'Speaking mouth enhancement', '说话口型增强':'Speaking mouth enhancement',
+    '声音强度':'Voice strength', '口型状态':'Viseme status',
+    '眼睛开合   左 --   右 --':'Eye openness   L --   R --',
+    '眼睛开合   左 {:.0%}   右 {:.0%}':'Eye openness   L {:.0%}   R {:.0%}',
+    '根据麦克风中的声音估算口型并增强表情。音频只在内存中短暂处理，不保存录音。':
+        'Estimate mouth shapes from the microphone and enhance expressions. Audio is processed briefly in memory and is not recorded.',
+    '麦克风不可用':'Microphone unavailable', '关闭':'Off', '音量 {:.0%}':'Level {:.0%}',
+    '实时表情':'Live expression', '头显原始表情':'Raw headset expression', '等待头显数据':'Waiting for headset data',
     '用内置动作替换你的所有表情校准？':'Replace all your calibrated expressions with the built-in presets?',
     '清除当前校准样本并恢复内置参考档案？':'Clear your samples and restore the built-in profile?',
     '请先校准自然放松。':'Calibrate Neutral first.', '请先录制自然放松。':'Record Neutral first.',
@@ -86,6 +97,7 @@ EN = {
     '输入地址不可用，将尝试默认地址。':'Input unavailable. Trying defaults.',
     '采样   %d Hz     输出   %d Hz':'Input   %d Hz     Output   %d Hz',
     '━   嘴部开合':'━   Jaw open', '┄   嘴角上扬':'┄   Smile',
+    '━   左眼开合':'━   Left eye', '━   右眼开合':'━   Right eye',
     '已校准 {} / {}':'Calibrated {} / {}', 'Quest Pro 模板':'Quest Pro template', '输入：':'Input: ',
     '正在采集   {:.1f} 秒':'Recording   {:.1f} s',
     '样本不稳定（{}/100），旧记录已保留，请重录。':'Unstable sample ({}/100). Previous sample kept. Try again.',
@@ -107,6 +119,9 @@ EN = {
         'Start with Neutral. Follow the sketches and hold each pose as instructed. Your samples are saved locally.',
     '校准强度控制整体效果。高级设置可单独调整各类表情。开启插帧后以 100 Hz 输出，关闭时跟随 VRCFT 原生频率。':
         'Use the strength slider for overall tuning and Advanced for individual expressions. Interpolation targets 100 Hz. Disable it to follow VRCFT.',
+    '清除该表情校准，将按原始输出转发。':
+        'Calibration for this expression was cleared. Original output will be forwarded.',
+    '清除': 'Clear',
 }
 
 

@@ -192,6 +192,8 @@ class Session:
         self.mem[:]=bytes(512)
         self.frames=deque(maxlen=3)
         self.settings=True,.92,True,0.
+        self.speech_config=None
+        self.speech_mode=''
         self.contact=JawContact()
         self.send=True
         self.report=['','']

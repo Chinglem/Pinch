@@ -3,6 +3,7 @@ from pathlib import Path
 from template_map import Mapper,region
 from headset import names
 from standard_template import ramp,standard,combos,load_samples,TeethHold
+from speech import Speech
 reference=standard['poses'].copy()
 # The fitted template carries a lowered-brow offset even in its neutral pose.
 # Remove that shared offset so relaxed tracking starts with relaxed brows while
@@ -177,9 +178,11 @@ def mapping_loop(src,mem,stop,get_settings,report,contact_state=None):
     count=sent=read=0
     prev=goal=None
     old=last_settings=None
+    last_voice=None
     last_jaw=None
     period=1/30
     hold=TeethHold(teeth_contact)
+    voice=Speech()
     while not stop.is_set():
         now=time.perf_counter()
         if now<deadline:
@@ -203,7 +206,9 @@ def mapping_loop(src,mem,stop,get_settings,report,contact_state=None):
                 report[0]='使用原始输出' if not enabled else '等待 PICO 面捕数据'
             else:
                 stamp,row,_=src.frames[-1]
-                if row!=old or settings!=last_settings:
+                config=getattr(src,'speech_config',None)
+                if row!=old or settings!=last_settings or config!=last_voice or (config and stamp!=last_stamp):
+                    last_voice=config
                     if row!=old:count+=1
                     dt=stamp-last_stamp
                     if .015<dt<.065:period=.85*period+.15*dt
@@ -215,6 +220,9 @@ def mapping_loop(src,mem,stop,get_settings,report,contact_state=None):
                     for suffix in 'LR':
                         key='CheekSuck'+suffix
                         target[key]=min(1.,target[key]*boost)
+                    if config or voice.history or voice.mode:
+                        voice.apply(stamp,row,target,config)
+                        src.speech_mode=voice.mode
                     if goal is None:
                         prev=goal=target
                     else:
