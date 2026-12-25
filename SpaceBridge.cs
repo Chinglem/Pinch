@@ -10,7 +10,7 @@ public sealed class SpaceBridge:ExtTrackingModule {
     MemoryMappedViewAccessor view;
     float[] w=new float[70];
     bool eyes,face;
-    readonly float[] groups=new float[14];
+    readonly float[] groups=new float[15];
     static int Group(U u) => u switch {
         U.JawOpen => 0,
         U.JawLeft or U.JawRight => 1,
@@ -42,16 +42,69 @@ public sealed class SpaceBridge:ExtTrackingModule {
         }catch(IOException){}
         return (eyes,face);
     }
+    // VRCFT derives EyeLid from openness and EyeWide. Leave gaze and squint native.
+    internal static void ApplyEyelids(float mix,float gain,float left,float right){
+        if(!float.IsFinite(gain) || gain<=0 || mix<=0)return;
+        float strength=mix*Math.Min(1f,gain);
+        var d=UnifiedTracking.Data;
+        if(left>0){
+            float keep=1f-strength*left;
+            d.Eye.Left.Openness*=keep;
+            d.Shapes[(int)U.EyeWideLeft].Weight*=keep;
+        }
+        if(right>0){
+            float keep=1f-strength*right;
+            d.Eye.Right.Openness*=keep;
+            d.Shapes[(int)U.EyeWideRight].Weight*=keep;
+        }
+    }
+    // PICO can leave unsupported axes unchanged between updates.
+    // Filter at the native output rate. Calibration still reads one unfiltered frame.
+    readonly TongueFilter tongue=new TongueFilter();
+    int estimatedTongue=-1;
+    float originalOut;
+    bool replacedOut;
+    internal void ClearTongueEstimate(){
+        var shapes=UnifiedTracking.Data.Shapes;
+        if(estimatedTongue>=0)shapes[estimatedTongue].Weight=0;
+        if(replacedOut)shapes[(int)U.TongueOut].Weight=originalOut;
+        estimatedTongue=-1;
+        replacedOut=false;
+    }
+    internal void ApplyTongueX(float x,float mix,long now){
+        var shapes=UnifiedTracking.Data.Shapes;
+        float raw=shapes[(int)U.TongueOut].Weight;
+        if(mix<=0 || !float.IsFinite(raw) || !float.IsFinite(x) || Math.Abs(x)>1){
+            tongue.Reset();
+            return;
+        }
+        tongue.Step(x,raw,now);
+        originalOut=raw;
+        replacedOut=true;
+        shapes[(int)U.TongueOut].Weight=tongue.Extension;
+        // Preserve real lateral tracking while blending the inferred axis.
+        if(shapes[(int)U.TongueLeft].Weight>0 || shapes[(int)U.TongueRight].Weight>0)return;
+        float lateral=tongue.Lateral;
+        if(lateral<0){
+            estimatedTongue=(int)U.TongueLeft;
+            shapes[estimatedTongue].Weight=-lateral;
+        }else if(lateral>0){
+            estimatedTongue=(int)U.TongueRight;
+            shapes[estimatedTongue].Weight=lateral;
+        }
+    }
     public override void Update(){
+        ClearTongueEstimate();
         pico.Status=Status; pico.Update();
         if(view==null)return;
         long seq=view.ReadInt64(0);
         long age=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-view.ReadInt64(8);
-        if(seq<=0 || age<0 || age>180)return;
+        if(seq<=0 || age<0 || age>180){tongue.Reset();return;}
         view.ReadArray(16,w,0,70);
         float mix=view.ReadSingle(320);
+        float tongueX=view.ReadSingle(428);
         bool custom=view.ReadInt32(352)==0x464D3031;
-        if(custom)view.ReadArray(356,groups,0,14);
+        if(custom)view.ReadArray(356,groups,0,groups.Length);
         if(view.ReadInt64(0)!=seq || !float.IsFinite(mix))return;
         mix=Math.Clamp(mix,0,1);
         foreach(float v in w) if(!float.IsFinite(v)||v<0||v>1)return;
@@ -65,15 +118,17 @@ public sealed class SpaceBridge:ExtTrackingModule {
             d.Shapes[(int)u].Weight=Blend(raw,v,amount);
         }
         if(eyes){
+            if(custom)ApplyEyelids(mix,groups[14],w[12],w[13]);
+            // Brow gains are independent of eyelid calibration.
             Set(U.BrowInnerUpLeft,w[22]);Set(U.BrowInnerUpRight,w[23]);
             Set(U.BrowOuterUpLeft,w[57]);Set(U.BrowOuterUpRight,w[58]);
             Set(U.BrowPinchLeft,w[0]);Set(U.BrowLowererLeft,w[0]);
             Set(U.BrowPinchRight,w[1]);Set(U.BrowLowererRight,w[1]);
         }
         if(face){
+            ApplyTongueX(tongueX,mix,Environment.TickCount64);
             Set(U.JawOpen,w[24]);Set(U.JawLeft,w[25]);Set(U.JawRight,w[26]);Set(U.JawForward,w[27]);
             Set(U.MouthClosed,w[50]);
-            // Leave all tongue channels untouched after pico.Update().
             Set(U.MouthUpperLeft,w[53]);Set(U.MouthLowerLeft,w[53]);
             Set(U.MouthUpperRight,w[54]);Set(U.MouthLowerRight,w[54]);
             Set(U.MouthRaiserUpper,w[9]);Set(U.MouthRaiserLower,w[8]);
@@ -114,6 +169,8 @@ public sealed class SpaceBridge:ExtTrackingModule {
         }
         view.Write(328,d.Shapes[(int)U.TongueDown].Weight);view.Write(332,mix);view.Write(312,face?d.Shapes[(int)U.JawOpen].Weight:-1f);
         view.Write(316,eyes?d.Eye.Left.Openness:-1f);
+        view.Write(424,eyes?d.Eye.Right.Openness:-1f);
+        view.Write(432,d.Shapes[(int)U.TongueRight].Weight-d.Shapes[(int)U.TongueLeft].Weight);
         view.Write(336,d.Shapes[(int)U.JawRight].Weight-d.Shapes[(int)U.JawLeft].Weight);
         view.Write(340,d.Shapes[(int)U.MouthUpperRight].Weight-d.Shapes[(int)U.MouthUpperLeft].Weight);
         view.Write(344,d.Shapes[(int)U.TongueUp].Weight-d.Shapes[(int)U.TongueDown].Weight);
@@ -123,4 +180,57 @@ public sealed class SpaceBridge:ExtTrackingModule {
         view.Write(304,seq);
     }
     public override void Teardown(){try{pico?.Teardown();}finally{view?.Dispose();map?.Dispose();}}
+}
+
+internal sealed class TongueFilter {
+    // Separate thresholds prevent a held gesture from toggling at its boundary.
+    const float Enter=.45f, Leave=.18f, Extend=.09f, Retract=.06f;
+    const int ConfirmMs=40, CenterMs=60, HoldMs=120;
+    const double LateralSmoothMs=80, ExtensionSmoothMs=32;
+    long last=-1, lastSeen=-1, candidateSince;
+    int side,candidate;
+    float lateral;
+    public float Extension {get; private set;}
+
+    public void Reset(){
+        last=lastSeen=-1;
+        candidate=side=0;
+        lateral=0;
+        Extension=0;
+    }
+
+    public int Step(float x,float raw,long now){
+        if(last>=0 && (now<last || now-last>150))Reset();
+        long dt=last<0?0:now-last;
+        last=now;
+        raw=Math.Clamp(raw,0f,1f);
+        bool tracked=raw>=(lastSeen<0?Extend:Retract);
+        if(!tracked){
+            candidate=side;
+            if(lastSeen>=0 && now-lastSeen<=HoldMs){
+                lateral+=(side-lateral)*(float)(1-Math.Exp(-dt/LateralSmoothMs));
+                return side;
+            }
+            lastSeen=-1;
+            candidate=side=0;
+            Extension*=(float)Math.Exp(-dt/ExtensionSmoothMs);
+            lateral+=(0-lateral)*(float)(1-Math.Exp(-dt/LateralSmoothMs));
+            if(Math.Abs(lateral)<.01f)lateral=0;
+            if(Extension<.01f)Extension=0;
+            return 0;
+        }
+        if(lastSeen<0 && Extension==0)Extension=raw;
+        else Extension+=(raw-Extension)*(float)(1-Math.Exp(-dt/ExtensionSmoothMs));
+        lastSeen=now;
+        int next=x>=Enter?1:x<=-Enter?-1:side*x>Leave?side:0;
+        if(next!=candidate){
+            candidate=next;
+            candidateSince=now;
+        }
+        if(candidate!=side && now-candidateSince>=(candidate==0?CenterMs:ConfirmMs))
+            side=candidate;
+        lateral+=(side-lateral)*(float)(1-Math.Exp(-dt/LateralSmoothMs));
+        return side;
+    }
+    public float Lateral => lateral;
 }

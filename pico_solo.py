@@ -203,7 +203,7 @@ class Session:
         self.status='正在连接 PICO'
         self.count=0
         self.samples=0
-        self.groups=(1.,)*14
+        self.configure_groups((1.,)*15)
         self.proc=None
         self.query_proc=None
         self.threads=[threading.Thread(target=f,daemon=True) for f in (self.read,self.query,self.map,self.run)]
@@ -253,8 +253,8 @@ class Session:
             self.stop.wait(3)
 
     def configure_groups(self,groups):
+        struct.pack_into('<I15f',self.mem,352,0x464D3031,*groups)
         self.groups=groups
-        struct.pack_into('<I14f',self.mem,352,0x464D3031,*groups)
 
     def map(self):
         mapping_loop(self,self.mem,self.stop,lambda:self.settings,self.report,lambda w,t:self.contact.mark(w*self.groups[0],t))

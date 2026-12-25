@@ -52,6 +52,25 @@ def test_calibration():
         win.profile.write_text(json.dumps([{}, {pose:frame}]),'utf8')
         loaded=win.load_data()[1]
         assert loaded[pose]==frame and loaded['自然放松']==mapping.data['samples']['自然放松']
+        # A saved closed grin takes precedence, then a new capture replaces it.
+        grin='咧嘴笑'
+        assert win.poses.count(grin)==1 and '呲牙笑' not in win.poses
+        assert '露齿' in win.poses and win.pose_text(grin)[0]=='露齿笑'
+        legacy=dict(mapping.samples[grin],MouthSmile_L=.72,MouthSmile_R=.73)
+        win.profile.write_text(json.dumps([{}, {pose:frame,grin:mapping.samples[grin],'呲牙笑':legacy}]),'utf8')
+        saved=win.profile.read_bytes()
+        win.data=win.load_data()
+        assert win.profile.read_bytes()==saved
+        assert win.data[1][grin]==legacy and '呲牙笑' not in win.data[1]
+        win.refresh(0)
+        win.list.setCurrentRow(win.poses.index(grin))
+        sample=dict(mapping.samples['咧嘴笑'],MouthSmile_L=.68,MouthSmile_R=.70)
+        relay.frames.append((time.monotonic(),sample,{}))
+        button.click()
+        loaded=win.load_data()[1]
+        assert loaded[grin]==sample and loaded[pose]==frame
+        assert '呲牙笑' not in json.loads(win.profile.read_text('utf8'))[1]
+        assert mapping.mapper.predict(sample)[1]['mouth'][0]==grin
         from unittest.mock import patch
         from pinch_pico import QMessageBox
         with patch.object(QMessageBox,'question',return_value=QMessageBox.Yes):

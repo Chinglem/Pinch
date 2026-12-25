@@ -13,7 +13,7 @@ from quest_mapping import EXTRA
 ROOT=Path(__file__).resolve().parent
 HOME=Path(os.environ['LOCALAPPDATA'])/'FaceMotion'
 HOME.mkdir(parents=True,exist_ok=True)
-GROUPS=['张嘴','下巴左右','下巴前伸','嘴巴左右','微笑','嘴角下沉','露齿与咧嘴','嘟嘴','鼓腮','闭唇与抬唇','抬眉','皱眉','提颊与皱鼻','抿嘴与卷唇']
+GROUPS=['张嘴','下巴左右','下巴前伸','嘴巴左右','微笑','嘴角下沉','露齿与咧嘴','嘟嘴','鼓腮','闭唇与抬唇','抬眉','皱眉','提颊与皱鼻','闭眼校准']
 def write(path,obj):
     path.parent.mkdir(parents=True,exist_ok=True)
     tmp=path.with_suffix('.tmp')
@@ -162,6 +162,10 @@ class ExpressionSketch(QWidget):
                 brow=QPainterPath();brow.moveTo(x-14,-43);brow.lineTo(x+14,-37)
             pen(soft,2.5);p.drawPath(brow)
             eye=QPainterPath();eye.moveTo(x-14,-22)
+            if self.pose in ('闭双眼','闭左眼' if side<0 else '闭右眼'):
+                eye.quadTo(x,-15,x+14,-22)
+                pen(ink,2.5);p.drawPath(eye)
+                continue
             eye.cubicTo(x-7,-31,x+7,-31,x+14,-22)
             eye.cubicTo(x+7,-13,x-7,-13,x-14,-22)
             pen();p.drawPath(eye)
@@ -180,6 +184,11 @@ class ExpressionSketch(QWidget):
             mouth=QPainterPath();mouth.moveTo(-20,0)
             mouth.cubicTo(-10,2,10,2,20,0)
             pen(ink,2.6);p.drawPath(mouth)
+        elif key in ('伸舌','舌头向左','舌头向右'):
+            dx={'伸舌':0,'舌头向左':-21,'舌头向右':21}[key]
+            p.setPen(QPen(ink,2));p.setBrush(dark);p.drawEllipse(QRectF(-21,-6,42,16))
+            tongue=QPainterPath();tongue.moveTo(-10,2);tongue.cubicTo(-10,12,dx-12,22,dx,22);tongue.cubicTo(dx+12,22,10,12,10,2);tongue.closeSubpath()
+            p.setBrush(QColor('#666666'));p.drawPath(tongue)
         elif key=='嘟嘴':
             p.setPen(QPen(ink,2));p.setBrush(dark);p.drawEllipse(QRectF(-8,-6,16,13))
         elif key.startswith('张嘴') or key=='大笑':
@@ -209,9 +218,8 @@ class ExpressionSketch(QWidget):
                 p.drawPath(arrow);p.restore()
         else:
             mouth=QPainterPath();mouth.moveTo(-22,0)
-            if key=='鼓腮':mouth.cubicTo(-10,9,10,9,22,0)
+            if key.endswith('鼓腮'):mouth.cubicTo(-10,9,10,9,22,0)
             elif key in ('轻微微笑','自然放松'):mouth.cubicTo(-11,(14 if smile else 6),11,(14 if smile else 6),22,0)
-            elif key=='抿嘴':mouth.cubicTo(-10,3,10,3,22,0)
             else:mouth.cubicTo(-10,7,10,7,22,0)
             pen();p.drawPath(mouth)
         p.restore()
@@ -229,6 +237,13 @@ class ExpressionSketch(QWidget):
             for x in (-1,1):
                 cheek=QPainterPath();cheek.moveTo(x*39,23);cheek.cubicTo(x*47,18,x*51,19,x*54,25)
                 pen(soft,1.6);p.drawPath(cheek)
+        elif key in ('左侧鼓腮','右侧鼓腮'):
+            side=-1 if key=='左侧鼓腮' else 1
+            cheek=QPainterPath();cheek.addEllipse(QRectF(side*42-8,12,16,17))
+            p.setPen(QPen(QColor('#d4d4d4'),1.8));p.setBrush(QColor(210,210,210,45));p.drawPath(cheek)
+            pen(soft,1.8)
+            p.drawLine(side*49,31,side*59,31)
+            p.drawLine(side*59,31,side*54,27);p.drawLine(side*59,31,side*54,35)
         p.restore()
         p.end()
 
@@ -236,7 +251,8 @@ class Window(QWidget):
     calibration_page=1
     default_strength=92
     default_groups={}
-    poses=POSES
+    # Single-cheek targets are supplied by the PICO mapper.
+    poses=[p for p in POSES if p not in ('左侧鼓腮','右侧鼓腮')]
     settings_dir=HOME
     direct_input=False
     profile=PROFILE_FILE
@@ -381,10 +397,12 @@ class Window(QWidget):
     def advanced(self,a):
         a.addLayout(line(lab('分项校准','h'),None,btn('恢复默认',self.defaults,'text')))
         grid=QGridLayout();grid.setSpacing(14);a.addLayout(grid,1)
+        self.group_names=GROUPS if self.direct_input else GROUPS[:-1]
+        rows=(len(self.group_names)+1)//2
         for col in range(2):
             w=QFrame();w.setObjectName('card');grid.addWidget(w,0,col);box=layout(w,pad=16,gap=6)
-            for j in range(7):
-                name=GROUPS[col*7+j];toggle=Toggle(name,True);num=lab('','dim');num.setFixedWidth(44)
+            for name in self.group_names[col*rows:(col+1)*rows]:
+                toggle=Toggle(name,True);num=lab('','dim');num.setFixedWidth(44)
                 s=slider(name,100,num);s.setMinimumWidth(90)
                 t=lab(name);t.setFixedWidth(90)
                 box.addLayout(line(toggle,t,s,num))
@@ -393,7 +411,7 @@ class Window(QWidget):
                 enabled,value=self.cfg.get('groups',{}).get(name,self.default_groups.get(name,[True,100]))
                 toggle.setChecked(enabled);s.setValue(value)
     def defaults(self):
-        for name,(t,s) in zip(GROUPS,self.groups):
+        for name,(t,s) in zip(self.group_names,self.groups):
             enabled,value=self.default_groups.get(name,[True,100])
             t.setChecked(enabled);s.setValue(value)
     def calibration(self,a):
@@ -503,7 +521,10 @@ class Window(QWidget):
         if self.job:
             try:self.capture()
             except Exception as ex:self.cancel(str(ex))
-        cfg=dict(self.cfg,enabled=self.power.isChecked(),strength=self.master.value(),interpolate=self.interp.isChecked(),groups={k:[t.isChecked(),s.value()] for k,(t,s) in zip(GROUPS,self.groups)})
+        groups=self.cfg.get('groups',{}).copy()
+        groups.update({k:[t.isChecked(),s.value()] for k,(t,s) in zip(self.group_names,self.groups)})
+        cfg=dict(self.cfg,enabled=self.power.isChecked(),strength=self.master.value(),
+                 interpolate=self.interp.isChecked(),groups=groups)
         if cfg!=self.cfg:
             try:write(self.settings_dir/'settings.json',cfg);self.cfg=cfg
             except OSError:self.status.setText(self.text_for('设置保存失败'))

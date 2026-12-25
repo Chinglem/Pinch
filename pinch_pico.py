@@ -18,6 +18,8 @@ class PinchPico(Window):
     direct_input=True
     profile=LOCAL/'space-pro.json'
     poses=[p for p in POSES if p in mapping.reference]
+    tongue_index=poses.index('伸舌')+1
+    poses[tongue_index:tongue_index]=list(mapping.TONGUE_SIDES)
     default_strength=mapping.preset.get('strength',92)
     default_groups=mapping.preset.get('groups',{})
     interp_hint='平滑相邻采样之间的表情变化'
@@ -28,8 +30,15 @@ class PinchPico(Window):
         rows=mapping.data['samples'].copy()
         if isinstance(saved,list) and len(saved)==2 and isinstance(saved[1],dict):
             for pose,weights in saved[1].items():
-                if pose in self.poses and isinstance(weights,dict) and rows['自然放松'].keys()<=weights.keys():
+                if (pose in self.poses or pose=='抿嘴') and isinstance(weights,dict) and rows['自然放松'].keys()<=weights.keys():
                     rows[pose]=weights
+            # Older builds saved the explicit closed grin separately. Prefer it
+            # over the bundled toothy smile only when it has usable corner lift.
+            legacy=saved[1].get('呲牙笑')
+            if (isinstance(legacy,dict) and rows['自然放松'].keys()<=legacy.keys()
+                    and all(isinstance(legacy[k],(int,float)) for k in rows['自然放松'])
+                    and any(legacy['MouthSmile_'+s]-rows['露齿']['MouthSmile_'+s]>.05 for s in 'LR')):
+                rows['咧嘴笑']=legacy
         return [{},rows]
 
     def home(self,a):
@@ -55,6 +64,7 @@ class PinchPico(Window):
         self.source_label.hide()
         self.count.hide()
         self.snapshot=None
+        self.direction_hint=lab('','dim'); self.direction_hint.hide(); a.insertWidget(1,self.direction_hint)
         self.record.pressed.connect(self.take_snapshot)
         self.progress.hide()
         self.abort.hide()
@@ -62,6 +72,33 @@ class PinchPico(Window):
     def explain(self,k):
         super().explain(k)
         self.msg.clear()
+        self.update_direction_hint()
+
+    def pose_text(self,pose):
+        if pose not in mapping.TONGUE_SIDES:return super().pose_text(pose)
+        if self.english:
+            side='left' if pose=='舌头向左' else 'right'
+            return 'Tongue '+side,f'Stick your tongue out to your {side} and let your lips follow slightly. Press once when ready to capture that frame.'
+        side='左' if pose=='舌头向左' else '右'
+        return pose,f'向自己的{side}侧伸舌，嘴角稍微跟着移动。看到“可以校准”后点击，只取按下时的一帧。'
+
+    def update_direction_hint(self):
+        k=self.list.currentRow()
+        if k<0 or self.poses[k] not in mapping.TONGUE_SIDES:
+            self.direction_hint.hide(); return
+        self.direction_hint.show()
+        if not self.live():
+            self.direction_hint.setText(self.text_for('等待头显数据 · 请检查 PICO 互联'))
+            return
+        row=self.relay.frames[-1][1]
+        if not {'TongueOut','MouthLeft','MouthRight'}<=row.keys():
+            self.direction_hint.setText(self.text_for('面捕通道不完整，原校准已保留。'))
+            return
+        dx=mapping.tongue_offset(row,self.rows)
+        direction='左' if dx<=-.018 else '右' if dx>=.018 else '居中'
+        hint=mapping.tongue_hint(self.poses[k],row,self.rows) or '可以校准'
+        self.direction_hint.setText(self.text_for('伸舌 {:.0%}   ·   {} {:.1%}   ·   {}').format(
+            row['TongueOut'],self.text_for(direction),abs(dx),self.text_for(hint)))
 
     def take_snapshot(self):
         # Freeze on press. A cancelled click never commits the frame.
@@ -87,6 +124,11 @@ class PinchPico(Window):
         if not required<=weights.keys():
             self.msg.setText(self.text_for('面捕通道不完整，原校准已保留。'))
             return
+        if pose in mapping.TONGUE_SIDES:
+            hint=mapping.tongue_hint(pose,weights,self.rows)
+            if hint:
+                self.msg.setText(self.text_for(hint)+self.text_for('，原校准已保留。'))
+                return
         updated=dict(self.rows)
         updated[pose]=weights
         try:
@@ -122,12 +164,15 @@ class PinchPico(Window):
     def configure(self):
         self.relay.settings=(self.power.isChecked(),self.master.value()/100,self.interp.isChecked(),0.)
         groups=tuple(s.value()/100 if t.isChecked() else 0 for t,s in self.groups)
+        # Keep the bridge's lip-roll slot on native passthrough. Eyelids stay at 14.
+        groups=groups[:-1]+(0.,groups[-1])
         if groups!=self.relay.groups:self.relay.configure_groups(groups)
 
     def live(self):
         return bool(self.relay.frames and time.monotonic()-self.relay.frames[-1][0]<.15)
 
     def update_graph(self):
+        if self.stack.currentIndex()==self.calibration_page:self.update_direction_hint()
         r=self.relay
         now=time.monotonic()
         dt=now-self.rate_at

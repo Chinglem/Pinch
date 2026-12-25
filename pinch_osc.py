@@ -12,7 +12,8 @@ from capture import guides, relevant
 from avatar_bits import avatar_layout, encode_bits
 from quest_mapping import COMPOSITES, OSCMapper, MouthStabilizer, compact
 
-POSES = list(guides)
+# Keep the older grin key available for reading recorded OSC anchors only.
+POSES = [pose for pose in guides if pose!='呲牙笑']
 BASE = POSES[0]
 PREFIX = '/avatar/parameters/'
 FACE_ADDRESS = b'/tracking/face/v1'
@@ -506,6 +507,8 @@ class Relay:
             self.enabled=bool(enabled);self.interpolate=bool(interpolate)
             self.strength=max(0.,min(1.,float(strength)));self.curves=curves
             self.groups=tuple(groups or (1.,)*14)
+            if len(self.groups)==13:
+                self.groups+=(1.,)  # Legacy catch-all group includes eye channels.
 
     def close(self):
         self._stop.set();self._socket.close()
