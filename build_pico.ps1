@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$VrcftDir = "${env:ProgramFiles(x86)}\Steam\steamapps\common\VRCFaceTracking",
-    [string]$ModulePath = "$env:APPDATA\VRCFaceTracking\CustomLibs\f3df57d5-1c5b-887d-abb0-be555e14bf09\VRCFTPicoModule.dll"
+    [string]$ModulePath = (Join-Path $PSScriptRoot 'modules\1.0.1\VRCFTPicoModule.dll')
 )
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or -not [Environment]::Is64BitProcess) {
