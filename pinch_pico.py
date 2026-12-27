@@ -1,7 +1,10 @@
 """Pinch UI with direct PICO tracking."""
 import sys, os, ctypes, time
+from functools import partial
 from pathlib import Path
 from localization import translate
+from PySide6.QtCore import QThreadPool, QTimer
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QWidget
 from pinch import Window, Toggle, QApplication, QMessageBox, STYLE, btn, lab, card, line, layout, slider, read, write, POSES
 from pico_solo import Session, LOCAL, MODULE_VERSIONS, MODULE_VERSION_FILE, selected_module_version
@@ -9,6 +12,8 @@ import output_vrcft as mapping
 import speech
 from microphone import Microphone
 from live_faces import Bars, TemplateFace, compare
+from release_check import APP_VERSION, ReleaseCheck, release_url
+from steamvr_startup import LAUNCH_ARG, register_startup
 
 class Direct(Session):
     @property
@@ -28,6 +33,48 @@ class PinchPico(Window):
     default_groups=mapping.preset.get('groups',{})
     interp_hint='平滑相邻采样之间的表情变化'
     no_signal='请在 PICO 互联开启面捕并连接头显。'
+
+    def __init__(self, relay):
+        self.update_tag = ''
+        self.update_message = ''
+        super().__init__(relay)
+        self.update_link = btn('', self.open_release, 'text')
+        self.update_link.hide()
+        self.header.insertWidget(self.header.count() - 1, self.update_link)
+        self.release_check = ReleaseCheck(self)
+        self.release_check.finished.connect(self.release_checked)
+        QTimer.singleShot(0, self, self.check_release)
+
+    def settings_page(self, a):
+        super().settings_page(a)
+        self.update_status = lab('', 'dim')
+        self.update_button = btn('检查更新', self.check_release)
+        a.insertLayout(a.count() - 1, line(lab('Pinch ' + APP_VERSION, 'h'), self.update_status, None, self.update_button))
+
+    def check_release(self):
+        self.update_message = '正在检查更新…'
+        self.update_button.setEnabled(False)
+        self.render_release()
+        self.release_check.check()
+
+    def release_checked(self, tag):
+        self.update_button.setEnabled(True)
+        if tag is None:
+            self.update_message = '检查更新失败，请重试。'
+        else:
+            self.update_tag = tag
+            self.update_message = '发现新版本 {}' if tag else '已是最新版本。'
+        self.render_release()
+
+    def render_release(self):
+        self.update_status.setText(self.text_for(self.update_message).format(self.update_tag))
+        if hasattr(self, 'update_link'):
+            self.update_link.setText(self.text_for('查看更新 {}').format(self.update_tag))
+            self.update_link.setVisible(bool(self.update_tag))
+
+    def open_release(self):
+        if self.update_tag:
+            QDesktopServices.openUrl(release_url(self.update_tag))
 
     def load_data(self):
         saved=read(self.profile,[{},{}])
@@ -150,6 +197,7 @@ class PinchPico(Window):
         super().apply_language()
         self.update_pause()
         self.update_module_label()
+        self.render_release()
 
     def toggle(self):
         self.relay.send=not self.relay.send
@@ -416,13 +464,18 @@ class PinchPico(Window):
 
 def main():
     english=read(LOCAL/'settings.json',{}).get('language')=='en'
-    app=QApplication(sys.argv)
+    steamvr_launch = LAUNCH_ARG in sys.argv[1:]
+    app=QApplication([arg for arg in sys.argv if arg != LAUNCH_ARG])
+    app.setApplicationVersion(APP_VERSION)
     app.setStyle('Fusion')
     app.setStyleSheet(STYLE)
     lib=ctypes.WinDLL('kernel32',use_last_error=True)
     lib.CreateMutexW.restype=ctypes.c_void_p
     lock=lib.CreateMutexW(None,False,'PicoSoloAppV1')
-    if not lock or ctypes.get_last_error()==183:
+    already_running = ctypes.get_last_error()==183
+    if steamvr_launch and already_running:
+        return
+    if not lock or already_running:
         QMessageBox.information(None,'Pinch',translate('PICO 面捕已在运行。',english))
         return
     try:
@@ -434,6 +487,8 @@ def main():
     try:
         win=PinchPico(relay)
         win.show()
+        if getattr(sys, 'frozen', False) and not steamvr_launch:
+            QThreadPool.globalInstance().start(partial(register_startup, Path(sys.executable), LOCAL/'pinch.vrmanifest'))
         app.exec()
     finally:
         (win.relay if win else relay).close()

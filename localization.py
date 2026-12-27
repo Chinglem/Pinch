@@ -127,6 +127,12 @@ EN = {
     '清除该表情校准，将按原始输出转发。':
         'Calibration for this expression was cleared. Original output will be forwarded.',
     '清除': 'Clear',
+    '检查更新': 'Check for updates',
+    '正在检查更新…': 'Checking for updates…',
+    '检查更新失败，请重试。': 'Update check failed. Try again.',
+    '已是最新版本。': 'You’re up to date.',
+    '发现新版本 {}': '{} is available',
+    '查看更新 {}': 'View update {}',
 }
 
 

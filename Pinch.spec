@@ -1,11 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
+from PyInstaller.utils.hooks import collect_dynamic_libs
 
 
 a = Analysis(
     ['pinch_pico.py'],
     pathex=[],
-    binaries=[],
+    binaries=collect_dynamic_libs('openvr', search_patterns=['libopenvr_api_64.dll']),
     datas=[('host/*.dll', 'host'), ('host/PicoHost.runtimeconfig.json', 'host'), ('modules', 'modules'), ('templates', 'templates'), ('headset_data/PICOSpacePro', 'headset_data/PICOSpacePro'), ('meta70.txt', '.'), ('pinch.ico', '.'), ('THIRD_PARTY_NOTICES.txt', '.'), ('模块对比说明.txt', '.'), ('CHANGELOG.md', '.'), ('licenses', 'licenses'), ('LICENSE', '.'), ('README.md', '.')],
     hiddenimports=[],
     hookspath=[],

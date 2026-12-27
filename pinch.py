@@ -291,7 +291,8 @@ class Window(QWidget):
         a=layout(self,pad=24,gap=15)
         icon=lab('');icon.setPixmap(self.windowIcon().pixmap(42,42))
         self.status=lab('等待连接','live')
-        a.addLayout(line(icon,lab('Pinch','title'),lab('by Shen','dim'),None,self.status))
+        self.header=line(icon,lab('Pinch','title'),lab('by Shen','dim'),None,self.status)
+        a.addLayout(self.header)
         self.stack=QStackedWidget();self.nav=QButtonGroup(self);row=layout(h=True,gap=4)
         pages=[('实时',self.home),('校准',self.calibration),('高级设置',self.advanced),('使用说明',self.help),('设置',self.settings_page)]
         for i,(name,_) in enumerate(pages):
