@@ -20,6 +20,12 @@ def manifest_for(executable):
     }]}
 
 
+def write_manifest(path: Path, manifest: str) -> None:
+    pending_path = path.with_suffix('.tmp')
+    pending_path.write_text(manifest, encoding='utf-8')
+    pending_path.replace(path)
+
+
 def register_startup(executable: Path, manifest_path: Path) -> None:
     try:
         import openvr
@@ -47,20 +53,21 @@ def register_startup(executable: Path, manifest_path: Path) -> None:
             first_registration = not installed and previous_manifest is None
             if previous_manifest != manifest:
                 manifest_path.parent.mkdir(parents=True, exist_ok=True)
-                pending_path = manifest_path.with_suffix('.tmp')
-                pending_path.write_text(manifest, encoding='utf-8')
-                pending_path.replace(manifest_path)
+                write_manifest(manifest_path, manifest)
             try:
                 apps.addApplicationManifest(str(manifest_path))
                 if first_registration:
                     apps.setApplicationAutoLaunch(APP_KEY, True)
-            except openvr.OpenVRError:
-                if first_registration:
+            except (OSError, openvr.OpenVRError):
+                if previous_manifest is None:
                     try:
-                        if apps.isApplicationInstalled(APP_KEY):
+                        if first_registration and apps.isApplicationInstalled(APP_KEY):
                             apps.removeApplicationManifest(str(manifest_path))
                     finally:
                         manifest_path.unlink(missing_ok=True)
+                elif previous_manifest != manifest:
+                    # A matching path would skip the retry if SteamVR still lists the old app.
+                    write_manifest(manifest_path, previous_manifest)
                 raise
         finally:
             openvr.shutdown()

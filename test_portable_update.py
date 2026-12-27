@@ -1,6 +1,7 @@
 """Exercise the update trust boundary and the portable replacement transaction."""
 
 import hashlib
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 import tempfile
@@ -11,7 +12,7 @@ from zipfile import ZipFile
 
 from portable_update import ASSET_NAME, AssetDigestParser, GithubDownloadRedirects, UpdateCancelled
 from portable_update import download_update, extract_update, prepare_update
-from update_helper import apply_update
+from update_helper import HELPER_NAME, UPDATE_STAGE_ARG, apply_update, mark_update_ready, restart_pinch
 
 
 class PortableUpdateTest(unittest.TestCase):
@@ -85,19 +86,79 @@ class PortableUpdateTest(unittest.TestCase):
             prepare_update('v2.0.0', self.root, lambda: False, lambda percent: None)
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_missing_helper_stops_preparation_before_pinch_closes(self):
+        self.write_bundle()
+
+        def download(tag, archive, cancelled, progress):
+            self.archive.rename(archive)
+
+        with patch('portable_update.download_update', download), self.assertRaisesRegex(ValueError, HELPER_NAME):
+            prepare_update('v2.0.0', self.root, lambda: False, lambda percent: None)
+        self.assertEqual(list(self.root.iterdir()), [])
+
 
 class ApplyUpdateTest(unittest.TestCase):
     def setUp(self):
         self.install = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.stage = self.install / '.pinch-update-test'
         self.bundle = self.stage / 'bundle'
+        self.restart = partial(restart_pinch, stage=self.stage)
         for root, version in ((self.install, b'old'), (self.bundle, b'new')):
             host = root / '_internal' / 'host'
             host.mkdir(parents=True)
             (host / 'PicoHost.dll').write_bytes(version)
             (host / 'config.ini').write_bytes(version)
+            (root / '_internal' / HELPER_NAME).write_bytes(version)
             (root / 'Pinch.exe').write_bytes(version)
         (self.install / 'personal.txt').write_text('keep', encoding='utf-8')
+
+    def assert_original_install(self):
+        self.assertEqual((self.install / 'Pinch.exe').read_bytes(), b'old')
+        self.assertEqual((self.install / '_internal' / HELPER_NAME).read_bytes(), b'old')
+        self.assertEqual((self.install / '_internal/host/PicoHost.dll').read_bytes(), b'old')
+
+    @patch('update_helper.spawn')
+    def test_rejects_missing_helper_before_moving_files(self, spawn):
+        (self.bundle / '_internal' / HELPER_NAME).unlink()
+        spawn.return_value.wait.return_value = 0
+        with self.assertRaisesRegex(ValueError, HELPER_NAME):
+            apply_update(self.stage, self.restart)
+        spawn.assert_not_called()
+        self.assertFalse((self.stage / 'backup').exists())
+        self.assert_original_install()
+
+    @patch('update_helper.spawn')
+    def test_clean_exit_before_ready_rolls_back(self, spawn):
+        spawn.return_value.poll.return_value = 0
+        with self.assertRaisesRegex(OSError, 'window did not open'):
+            apply_update(self.stage, self.restart)
+        spawn.return_value.kill.assert_not_called()
+        self.assert_original_install()
+
+    @patch('update_helper.spawn')
+    def test_timeout_stops_the_new_process_before_rollback(self, spawn):
+        process = spawn.return_value
+        process.poll.return_value = None
+        with patch('update_helper.monotonic', side_effect=[0, 46]), self.assertRaises(OSError):
+            apply_update(self.stage, self.restart)
+        process.kill.assert_called_once_with()
+        process.wait.assert_called_once_with()
+        self.assert_original_install()
+
+    @patch('update_helper.spawn')
+    def test_restart_waits_for_a_fresh_ready_signal(self, spawn):
+        (self.stage / 'ready').touch()
+        spawn.return_value.poll.return_value = None
+
+        def window_opened(delay):
+            self.assertEqual((self.stage / 'backup/Pinch.exe').read_bytes(), b'old')
+            mark_update_ready(self.install, self.stage.name)
+
+        with patch('update_helper.sleep', side_effect=window_opened) as wait:
+            apply_update(self.stage, self.restart)
+        wait.assert_called_once()
+        spawn.assert_called_once_with(self.install / 'Pinch.exe', UPDATE_STAGE_ARG + self.stage.name)
+        self.assertEqual((self.install / 'Pinch.exe').read_bytes(), b'new')
 
     def test_replaces_only_managed_files_and_preserves_host_config(self):
         started = []
@@ -114,8 +175,7 @@ class ApplyUpdateTest(unittest.TestCase):
 
         with self.assertRaisesRegex(OSError, 'Could not restart'):
             apply_update(self.stage, fail)
-        self.assertEqual((self.install / 'Pinch.exe').read_bytes(), b'old')
-        self.assertEqual((self.install / '_internal/host/PicoHost.dll').read_bytes(), b'old')
+        self.assert_original_install()
 
     def test_rolls_back_after_a_partial_replacement(self):
         rename = type(self.install).rename
@@ -128,8 +188,7 @@ class ApplyUpdateTest(unittest.TestCase):
         with patch.object(type(self.install), 'rename', reject_new_internal):
             with self.assertRaisesRegex(PermissionError, 'Directory is locked'):
                 apply_update(self.stage, lambda executable: self.fail('Unexpected launch'))
-        self.assertEqual((self.install / 'Pinch.exe').read_bytes(), b'old')
-        self.assertEqual((self.install / '_internal/host/PicoHost.dll').read_bytes(), b'old')
+        self.assert_original_install()
 
 
 if __name__ == '__main__':

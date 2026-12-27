@@ -12,7 +12,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import ZipFile
 
 from release_check import RELEASES_URL, RELEASE_TAG
-from update_helper import HELPER_NAME, STAGE_PREFIX, spawn
+from update_helper import HELPER_NAME, STAGE_PREFIX, require_update_helper, spawn
 
 ASSET_NAME = 'Pinch-Windows-x64.zip'
 MAX_PACKAGE_BYTES = 1024 * 1024 * 1024
@@ -142,6 +142,7 @@ def prepare_update(tag, install_dir, cancelled, progress):
         archive = stage / ASSET_NAME
         download_update(tag, archive, cancelled, progress)
         extract_update(archive, stage / 'bundle', cancelled)
+        require_update_helper(stage / 'bundle')
         check_cancelled(cancelled)
         archive.unlink()
     except Exception:

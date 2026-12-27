@@ -68,6 +68,24 @@ class SteamVRStartupTest(unittest.TestCase):
         self.apps.addApplicationManifest.assert_called_once_with(str(self.manifest.resolve()))
         self.apps.setApplicationAutoLaunch.assert_not_called()
 
+    def test_failed_move_retries_even_if_steamvr_still_lists_pinch(self):
+        register_startup(self.executable, self.manifest)
+        original = self.manifest.read_bytes()
+        self.apps.reset_mock()
+        self.apps.isApplicationInstalled.return_value = True
+        self.apps.addApplicationManifest.side_effect = [RuntimeError('Unavailable'), None]
+        moved = self.executable.parent.with_name('New portable folder') / self.executable.name
+
+        with self.assertLogs('steamvr_startup', 'WARNING'):
+            register_startup(moved, self.manifest)
+        self.assertEqual(self.manifest.read_bytes(), original)
+        register_startup(moved, self.manifest)
+        self.assertEqual(self.apps.addApplicationManifest.call_count, 2)
+        app = json.loads(self.manifest.read_text(encoding='utf-8'))['applications'][0]
+        self.assertEqual(app['binary_path_windows'], str(moved.resolve()))
+        self.apps.setApplicationAutoLaunch.assert_not_called()
+        self.apps.removeApplicationManifest.assert_not_called()
+
     def test_missing_runtime_leaves_no_registration_files(self):
         self.runtime.isRuntimeInstalled.return_value = False
         register_startup(self.executable, self.manifest)

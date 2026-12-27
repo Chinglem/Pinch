@@ -33,11 +33,17 @@ def mark_update_ready(install_dir, stage_name):
             pass
 
 
+def require_update_helper(bundle):
+    if not (bundle / '_internal' / HELPER_NAME).is_file():
+        raise ValueError(f'The update is missing _internal/{HELPER_NAME}')
+
+
 def apply_update(stage, start_installed):
     install_dir = stage.parent
     bundle = stage / 'bundle'
     backup = stage / 'backup'
-    if not (bundle / 'Pinch.exe').is_file() or not (bundle / '_internal').is_dir():
+    require_update_helper(bundle)
+    if not (bundle / 'Pinch.exe').is_file():
         raise ValueError('Missing files in the staged update')
     if not (install_dir / 'Pinch.exe').is_file() or not (install_dir / '_internal').is_dir():
         raise ValueError('The destination is not a portable Pinch installation')
@@ -86,21 +92,12 @@ def wait_for_exit(kernel, pid):
 
 
 def restart_pinch(executable, stage):
-    supports_ready = (executable.parent / '_internal' / HELPER_NAME).is_file()
-    args = (UPDATE_STAGE_ARG + stage.name,) if supports_ready else ()
-    process = spawn(executable, *args)
-    if not supports_ready:
-        # Earlier portable builds do not report when their window opens.
-        try:
-            if process.wait(timeout=2):
-                raise OSError('The updated Pinch process exited with an error')
-        except subprocess.TimeoutExpired:
-            pass
-        return
-
+    ready = stage / 'ready'
+    ready.unlink(missing_ok=True)
+    process = spawn(executable, UPDATE_STAGE_ARG + stage.name)
     deadline = monotonic() + 45
     try:
-        while not (stage / 'ready').is_file():
+        while not ready.is_file():
             if process.poll() is not None or monotonic() >= deadline:
                 raise OSError('The updated Pinch window did not open')
             sleep(0.1)
