@@ -141,6 +141,12 @@ EN = {
     '正在下载更新…': 'Downloading update…',
     '正在验证并准备更新…': 'Verifying and preparing the update…',
     '更新失败，请重试。': 'Update failed. Try again.',
+    'SteamVR 自启动': 'SteamVR startup',
+    '要让 Pinch 随 SteamVR 启动吗？': 'Start Pinch with SteamVR?',
+    '之后可在 SteamVR 设置中管理自启动。': 'You can change this later in SteamVR settings.',
+    '启用自启动': 'Enable startup',
+    '保持关闭': 'Keep off',
+    '未能启用自启动。你可以在 SteamVR 设置中开启。': 'Could not enable startup. You can enable it in SteamVR settings.',
 }
 
 

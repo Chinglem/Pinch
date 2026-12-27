@@ -1,5 +1,6 @@
 """Register the portable Pinch executable with SteamVR on launch."""
 
+from contextlib import contextmanager
 import json
 import logging
 from pathlib import Path
@@ -26,20 +27,30 @@ def write_manifest(path: Path, manifest: str) -> None:
     pending_path.replace(path)
 
 
-def register_startup(executable: Path, manifest_path: Path) -> None:
-    try:
-        import openvr
-    except (ImportError, OSError) as exc:
-        LOGGER.warning('Could not load OpenVR: %s', exc)
-        return
+@contextmanager
+def steamvr_applications():
+    import openvr
 
     try:
         if not openvr.isRuntimeInstalled():
+            yield None
             return
         # Utility clients can register an application before the SteamVR dashboard starts.
         openvr.initInternal2(openvr.VRApplication_Utility, None)
         try:
-            apps = openvr.VRApplications()
+            yield openvr.VRApplications()
+        finally:
+            openvr.shutdown()
+    except openvr.OpenVRError as exc:
+        raise RuntimeError(str(exc) or type(exc).__name__) from exc
+
+
+def register_startup(executable: Path, manifest_path: Path) -> bool:
+    """Register or refresh the executable. Return whether to offer auto-launch."""
+    try:
+        with steamvr_applications() as apps:
+            if apps is None:
+                return False
             installed = apps.isApplicationInstalled(APP_KEY)
             manifest_path = manifest_path.resolve()
             manifest = json.dumps(manifest_for(executable.resolve()), indent=2) + '\n'
@@ -48,7 +59,7 @@ def register_startup(executable: Path, manifest_path: Path) -> None:
             except FileNotFoundError:
                 previous_manifest = None
             if installed and previous_manifest == manifest:
-                return
+                return False
             # SteamVR can drop a moved app from its list before Pinch refreshes the manifest.
             first_registration = not installed and previous_manifest is None
             if previous_manifest != manifest:
@@ -56,9 +67,7 @@ def register_startup(executable: Path, manifest_path: Path) -> None:
                 write_manifest(manifest_path, manifest)
             try:
                 apps.addApplicationManifest(str(manifest_path))
-                if first_registration:
-                    apps.setApplicationAutoLaunch(APP_KEY, True)
-            except (OSError, openvr.OpenVRError):
+            except Exception:
                 if previous_manifest is None:
                     try:
                         if first_registration and apps.isApplicationInstalled(APP_KEY):
@@ -69,7 +78,19 @@ def register_startup(executable: Path, manifest_path: Path) -> None:
                     # A matching path would skip the retry if SteamVR still lists the old app.
                     write_manifest(manifest_path, previous_manifest)
                 raise
-        finally:
-            openvr.shutdown()
-    except (OSError, openvr.OpenVRError) as exc:
+        return first_registration
+    except (ImportError, OSError, RuntimeError) as exc:
         LOGGER.warning('Could not register Pinch with SteamVR: %s', str(exc) or type(exc).__name__)
+        return False
+
+
+def enable_startup() -> bool:
+    try:
+        with steamvr_applications() as apps:
+            if apps is None:
+                return False
+            apps.setApplicationAutoLaunch(APP_KEY, True)
+    except (ImportError, OSError, RuntimeError) as exc:
+        LOGGER.warning('Could not enable SteamVR startup: %s', str(exc) or type(exc).__name__)
+        return False
+    return True

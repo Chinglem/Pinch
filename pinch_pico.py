@@ -16,7 +16,7 @@ from microphone import Microphone
 from live_faces import Bars, TemplateFace, compare
 from portable_update import UpdateCancelled, launch_updater, prepare_update
 from release_check import APP_VERSION, ReleaseCheck, release_url
-from steamvr_startup import LAUNCH_ARG, register_startup
+from steamvr_startup import LAUNCH_ARG, enable_startup, register_startup
 from update_helper import APP_MUTEX, UPDATE_STAGE_ARG, mark_update_ready
 
 class Direct(Session):
@@ -27,6 +27,8 @@ class Direct(Session):
         return {k:(stamp,v) for k,v in row.items()}
 
 class PinchPico(Window):
+    steamvr_registered = Signal(bool)
+    steamvr_startup_enabled = Signal(bool)
     update_progressed = Signal(int)
     update_prepared = Signal(object, str)
     settings_dir=LOCAL
@@ -54,7 +56,43 @@ class PinchPico(Window):
         self.release_check.finished.connect(self.release_checked)
         self.update_progressed.connect(self.show_update_progress, Qt.ConnectionType.QueuedConnection)
         self.update_prepared.connect(self.install_prepared_update, Qt.ConnectionType.QueuedConnection)
-        QTimer.singleShot(0, self, self.check_release)
+        self.steamvr_registered.connect(self.offer_steamvr_startup, Qt.ConnectionType.QueuedConnection)
+        self.steamvr_startup_enabled.connect(self.finish_steamvr_startup, Qt.ConnectionType.QueuedConnection)
+
+    def register_with_steamvr(self):
+        executable = Path(sys.executable)
+        manifest_path = self.settings_dir / 'pinch.vrmanifest'
+
+        def register():
+            self.steamvr_registered.emit(register_startup(executable, manifest_path))
+
+        QThreadPool.globalInstance().start(register)
+
+    def offer_steamvr_startup(self, first_registration):
+        if not self.isVisible():
+            return
+        if first_registration:
+            prompt = QMessageBox(self)
+            prompt.setWindowTitle(self.text_for('SteamVR 自启动'))
+            prompt.setText(self.text_for('要让 Pinch 随 SteamVR 启动吗？'))
+            prompt.setInformativeText(self.text_for('之后可在 SteamVR 设置中管理自启动。'))
+            enable = prompt.addButton(self.text_for('启用自启动'), QMessageBox.ButtonRole.AcceptRole)
+            decline = prompt.addButton(self.text_for('保持关闭'), QMessageBox.ButtonRole.RejectRole)
+            prompt.setDefaultButton(decline)
+            prompt.setEscapeButton(decline)
+            prompt.exec()
+            if prompt.clickedButton() == enable:
+                QThreadPool.globalInstance().start(lambda: self.steamvr_startup_enabled.emit(enable_startup()))
+                return
+        self.check_release()
+
+    def finish_steamvr_startup(self, enabled):
+        if not self.isVisible():
+            return
+        if not enabled:
+            QMessageBox.warning(self, self.text_for('SteamVR 自启动'),
+                                self.text_for('未能启用自启动。你可以在 SteamVR 设置中开启。'))
+        self.check_release()
 
     def settings_page(self, a):
         super().settings_page(a)
@@ -588,7 +626,9 @@ def main():
         if stage_name and getattr(sys, 'frozen', False):
             QTimer.singleShot(0, win, partial(mark_update_ready, Path(sys.executable).resolve().parent, stage_name))
         if getattr(sys, 'frozen', False) and not steamvr_launch:
-            QThreadPool.globalInstance().start(partial(register_startup, Path(sys.executable), LOCAL/'pinch.vrmanifest'))
+            win.register_with_steamvr()
+        else:
+            QTimer.singleShot(0, win, win.check_release)
         app.exec()
     finally:
         (win.relay if win else relay).close()
