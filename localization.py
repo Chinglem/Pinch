@@ -133,6 +133,14 @@ EN = {
     '已是最新版本。': 'You’re up to date.',
     '发现新版本 {}': '{} is available',
     '查看更新 {}': 'View update {}',
+    '更新至 {}': 'Update to {}',
+    'Pinch 更新': 'Pinch update',
+    '要下载并安装新版吗？安装完成后 Pinch 会自动重启。': 'Download and install the update? Pinch will restart automatically.',
+    '下载并更新': 'Download and install',
+    '稍后': 'Later',
+    '正在下载更新…': 'Downloading update…',
+    '正在验证并准备更新…': 'Verifying and preparing the update…',
+    '更新失败，请重试。': 'Update failed. Try again.',
 }
 
 

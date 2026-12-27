@@ -2,18 +2,22 @@
 import sys, os, ctypes, time
 from functools import partial
 from pathlib import Path
+from shutil import rmtree
+from threading import Event
 from localization import translate
-from PySide6.QtCore import QThreadPool, QTimer
+from PySide6.QtCore import QThreadPool, QTimer, Qt, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QProgressDialog, QWidget
 from pinch import Window, Toggle, QApplication, QMessageBox, STYLE, btn, lab, card, line, layout, slider, read, write, POSES
 from pico_solo import Session, LOCAL, MODULE_VERSIONS, MODULE_VERSION_FILE, selected_module_version
 import output_vrcft as mapping
 import speech
 from microphone import Microphone
 from live_faces import Bars, TemplateFace, compare
+from portable_update import UpdateCancelled, launch_updater, prepare_update
 from release_check import APP_VERSION, ReleaseCheck, release_url
 from steamvr_startup import LAUNCH_ARG, register_startup
+from update_helper import APP_MUTEX, UPDATE_STAGE_ARG, mark_update_ready
 
 class Direct(Session):
     @property
@@ -23,6 +27,8 @@ class Direct(Session):
         return {k:(stamp,v) for k,v in row.items()}
 
 class PinchPico(Window):
+    update_progressed = Signal(int)
+    update_prepared = Signal(object, str)
     settings_dir=LOCAL
     direct_input=True
     profile=LOCAL/'space-pro.json'
@@ -37,12 +43,17 @@ class PinchPico(Window):
     def __init__(self, relay):
         self.update_tag = ''
         self.update_message = ''
+        self.offered_update = ''
+        self.update_cancel = None
+        self.portable = bool(getattr(sys, 'frozen', False))
         super().__init__(relay)
-        self.update_link = btn('', self.open_release, 'text')
+        self.update_link = btn('', self.offer_release_update, 'text')
         self.update_link.hide()
         self.header.insertWidget(self.header.count() - 1, self.update_link)
         self.release_check = ReleaseCheck(self)
         self.release_check.finished.connect(self.release_checked)
+        self.update_progressed.connect(self.show_update_progress, Qt.ConnectionType.QueuedConnection)
+        self.update_prepared.connect(self.install_prepared_update, Qt.ConnectionType.QueuedConnection)
         QTimer.singleShot(0, self, self.check_release)
 
     def settings_page(self, a):
@@ -52,29 +63,112 @@ class PinchPico(Window):
         a.insertLayout(a.count() - 1, line(lab('Pinch ' + APP_VERSION, 'h'), self.update_status, None, self.update_button))
 
     def check_release(self):
+        if self.update_cancel is not None:
+            return
         self.update_message = '正在检查更新…'
         self.update_button.setEnabled(False)
+        self.update_link.setEnabled(False)
         self.render_release()
         self.release_check.check()
 
     def release_checked(self, tag):
-        self.update_button.setEnabled(True)
+        idle = self.update_cancel is None
+        self.update_button.setEnabled(idle)
+        self.update_link.setEnabled(idle)
         if tag is None:
             self.update_message = '检查更新失败，请重试。'
         else:
             self.update_tag = tag
             self.update_message = '发现新版本 {}' if tag else '已是最新版本。'
         self.render_release()
+        if self.portable and tag and tag != self.offered_update:
+            self.offered_update = tag
+            QTimer.singleShot(0, self, self.offer_release_update)
 
     def render_release(self):
         self.update_status.setText(self.text_for(self.update_message).format(self.update_tag))
         if hasattr(self, 'update_link'):
-            self.update_link.setText(self.text_for('查看更新 {}').format(self.update_tag))
+            label = '更新至 {}' if self.portable else '查看更新 {}'
+            self.update_link.setText(self.text_for(label).format(self.update_tag))
             self.update_link.setVisible(bool(self.update_tag))
 
-    def open_release(self):
-        if self.update_tag:
+    def offer_release_update(self):
+        if not self.update_tag or self.update_cancel is not None:
+            return
+        if not self.portable:
             QDesktopServices.openUrl(release_url(self.update_tag))
+            return
+
+        prompt = QMessageBox(self)
+        prompt.setWindowTitle(self.text_for('Pinch 更新'))
+        prompt.setText(self.text_for('发现新版本 {}').format(self.update_tag))
+        prompt.setInformativeText(self.text_for('要下载并安装新版吗？安装完成后 Pinch 会自动重启。'))
+        accept = prompt.addButton(self.text_for('下载并更新'), QMessageBox.ButtonRole.AcceptRole)
+        later = prompt.addButton(self.text_for('稍后'), QMessageBox.ButtonRole.RejectRole)
+        prompt.setDefaultButton(later)
+        prompt.exec()
+        if prompt.clickedButton() == accept:
+            self.download_release(self.update_tag)
+
+    def download_release(self, tag):
+        self.update_cancel = cancelled = Event()
+        self.update_button.setEnabled(False)
+        self.update_link.setEnabled(False)
+        dialog = QProgressDialog(self.text_for('正在下载更新…'), self.text_for('取消'), 0, 100, self)
+        dialog.setWindowTitle(self.text_for('Pinch 更新'))
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.canceled.connect(cancelled.set)
+        dialog.setValue(0)
+        self.update_dialog = dialog
+        install_dir = Path(sys.executable).resolve().parent
+        progress, prepared = self.update_progressed, self.update_prepared
+
+        def download():
+            try:
+                stage = prepare_update(tag, install_dir, cancelled.is_set, progress.emit)
+                if cancelled.is_set():
+                    rmtree(stage, ignore_errors=True)
+                    raise UpdateCancelled
+            except UpdateCancelled:
+                prepared.emit(None, '')
+            except Exception as exc:
+                prepared.emit(None, str(exc) or type(exc).__name__)
+            else:
+                prepared.emit(stage, '')
+
+        QThreadPool.globalInstance().start(download)
+
+    def show_update_progress(self, percent):
+        if self.update_cancel is not None and not self.update_cancel.is_set():
+            self.update_dialog.setValue(percent)
+            if percent == 100:
+                self.update_dialog.setLabelText(self.text_for('正在验证并准备更新…'))
+
+    def install_prepared_update(self, stage, error):
+        cancelled = self.update_cancel.is_set()
+        self.update_cancel = None
+        self.update_dialog.hide()
+        self.update_dialog.deleteLater()
+        self.update_button.setEnabled(True)
+        self.update_link.setEnabled(True)
+        if cancelled:
+            if stage is not None:
+                rmtree(stage, ignore_errors=True)
+            return
+        if stage is not None:
+            try:
+                launch_updater(stage.parent, stage, os.getpid(), self.english)
+            except (OSError, ValueError) as exc:
+                rmtree(stage, ignore_errors=True)
+                error = str(exc)
+            else:
+                self.close()
+                return
+        if error:
+            QMessageBox.warning(self, self.text_for('Pinch 更新'),
+                                self.text_for('更新失败，请重试。') + '\n\n' + error)
 
     def load_data(self):
         saved=read(self.profile,[{},{}])
@@ -440,6 +534,8 @@ class PinchPico(Window):
             except OSError:self.status.setText(self.text_for('设置保存失败'))
 
     def closeEvent(self,event):
+        if self.update_cancel is not None:
+            self.update_cancel.set()
         if self.mic is not None:self.mic.close();self.mic=None
         super().closeEvent(event)
 
@@ -465,13 +561,15 @@ class PinchPico(Window):
 def main():
     english=read(LOCAL/'settings.json',{}).get('language')=='en'
     steamvr_launch = LAUNCH_ARG in sys.argv[1:]
-    app=QApplication([arg for arg in sys.argv if arg != LAUNCH_ARG])
+    stage_name = next((arg.removeprefix(UPDATE_STAGE_ARG) for arg in sys.argv[1:]
+                       if arg.startswith(UPDATE_STAGE_ARG)), '')
+    app=QApplication([arg for arg in sys.argv if arg != LAUNCH_ARG and not arg.startswith(UPDATE_STAGE_ARG)])
     app.setApplicationVersion(APP_VERSION)
     app.setStyle('Fusion')
     app.setStyleSheet(STYLE)
     lib=ctypes.WinDLL('kernel32',use_last_error=True)
     lib.CreateMutexW.restype=ctypes.c_void_p
-    lock=lib.CreateMutexW(None,False,'PicoSoloAppV1')
+    lock=lib.CreateMutexW(None,False,APP_MUTEX)
     already_running = ctypes.get_last_error()==183
     if steamvr_launch and already_running:
         return
@@ -487,6 +585,8 @@ def main():
     try:
         win=PinchPico(relay)
         win.show()
+        if stage_name and getattr(sys, 'frozen', False):
+            QTimer.singleShot(0, win, partial(mark_update_ready, Path(sys.executable).resolve().parent, stage_name))
         if getattr(sys, 'frozen', False) and not steamvr_launch:
             QThreadPool.globalInstance().start(partial(register_startup, Path(sys.executable), LOCAL/'pinch.vrmanifest'))
         app.exec()

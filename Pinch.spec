@@ -36,12 +36,23 @@ exe = EXE(
     entitlements_file=None,
     icon=['pinch.ico'],
 )
+updater_analysis = Analysis(['update_helper.py'], pathex=[])
+updater = EXE(
+    PYZ(updater_analysis.pure),
+    updater_analysis.scripts,
+    updater_analysis.binaries,
+    updater_analysis.datas,
+    name='PinchUpdater',
+    console=False,
+    upx=True,
+)
 coll = COLLECT(
     exe,
     a.binaries,
     a.datas,
     # Package the repository default, never a developer's local host/config.ini.
     [('host/config.ini', str(Path(SPECPATH) / 'config.default.ini'), 'DATA')],
+    [('PinchUpdater.exe', updater.name, 'DATA')],
     strip=False,
     upx=True,
     upx_exclude=[],

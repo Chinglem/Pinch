@@ -21,7 +21,7 @@
 
 ## 更新检测与 SteamVR 自启动
 
-- Pinch 启动时会检查 GitHub Releases。发现新版本后，窗口上方会显示「查看更新」，点击可打开对应发布页。也可以在「设置」里手动检查。下载后完整解压新版，个人校准与设置从原来的本地数据目录读取。
+- Pinch 启动时会检查 GitHub Releases，也可以在「设置」里手动检查。Windows 便携版发现新版时会弹窗询问，点击「下载并更新」后会校验安装包、原地安装并自动重启，保留个人校准和设置。选择「稍后」后可通过窗口顶部按钮重新打开提示。源码版可从同一入口打开发布页。
 - 安装 SteamVR 后，打开一次 Windows 便携版 Pinch 即会在后台注册并启用自启动，SteamVR 当时可以处于关闭状态。之后可在 SteamVR 的「设置 → 启动/关机 → 选择启动叠加应用」管理 Pinch。移动便携目录后，从新位置打开一次 Pinch 即会更新注册路径，原有自启动偏好会保留。
 
 ## 从源码运行
@@ -97,6 +97,7 @@ py -3.12 test_language.py
 py -3.12 test_osc_settings.py
 py -3.12 test_release_check.py
 py -3.12 test_steamvr_startup.py
+py -3.12 test_portable_update.py
 .\test_build_config.ps1
 ```
 
