@@ -16,7 +16,7 @@ from microphone import Microphone
 from live_faces import Bars, TemplateFace, compare
 from portable_update import UpdateCancelled, launch_updater, prepare_update
 from release_check import APP_VERSION, ReleaseCheck, release_url
-from steamvr_startup import LAUNCH_ARG, enable_startup, register_startup
+from steamvr_startup import LAUNCH_ARG, register_startup, startup_preference
 from update_helper import APP_MUTEX, UPDATE_STAGE_ARG, mark_update_ready
 
 class Direct(Session):
@@ -29,6 +29,7 @@ class Direct(Session):
 class PinchPico(Window):
     steamvr_registered = Signal(bool)
     steamvr_startup_enabled = Signal(bool)
+    steamvr_preference_loaded = Signal(object, object)
     update_progressed = Signal(int)
     update_prepared = Signal(object, str)
     settings_dir=LOCAL
@@ -48,6 +49,9 @@ class PinchPico(Window):
         self.offered_update = ''
         self.update_cancel = None
         self.portable = bool(getattr(sys, 'frozen', False))
+        self.steamvr_busy = False
+        self.steamvr_writing = False
+        self.steamvr_message = '正在读取 SteamVR 状态…'
         super().__init__(relay)
         self.update_link = btn('', self.offer_release_update, 'text')
         self.update_link.hide()
@@ -58,15 +62,25 @@ class PinchPico(Window):
         self.update_prepared.connect(self.install_prepared_update, Qt.ConnectionType.QueuedConnection)
         self.steamvr_registered.connect(self.offer_steamvr_startup, Qt.ConnectionType.QueuedConnection)
         self.steamvr_startup_enabled.connect(self.finish_steamvr_startup, Qt.ConnectionType.QueuedConnection)
+        if self.portable:
+            self.steamvr_worker = QThreadPool(self)
+            self.steamvr_worker.setMaxThreadCount(1)
+            self.steamvr_preference_loaded.connect(self.show_steamvr_preference, Qt.ConnectionType.QueuedConnection)
+            self.stack.currentChanged.connect(lambda _: self.refresh_steamvr_preference())
+            self.steamvr_refresh = QTimer(self)
+            self.steamvr_refresh.setInterval(3_000)
+            self.steamvr_refresh.timeout.connect(self.refresh_steamvr_preference)
+            self.steamvr_refresh.start()
 
     def register_with_steamvr(self):
+        self.steamvr_busy = True
         executable = Path(sys.executable)
         manifest_path = self.settings_dir / 'pinch.vrmanifest'
 
         def register():
             self.steamvr_registered.emit(register_startup(executable, manifest_path))
 
-        QThreadPool.globalInstance().start(register)
+        self.steamvr_worker.start(register)
 
     def offer_steamvr_startup(self, first_registration):
         if not self.isVisible():
@@ -75,27 +89,71 @@ class PinchPico(Window):
             prompt = QMessageBox(self)
             prompt.setWindowTitle(self.text_for('SteamVR 自启动'))
             prompt.setText(self.text_for('要让 Pinch 随 SteamVR 启动吗？'))
-            prompt.setInformativeText(self.text_for('之后可在 SteamVR 设置中管理自启动。'))
+            prompt.setInformativeText(self.text_for('可在 Pinch 或 SteamVR 设置中更改。'))
             enable = prompt.addButton(self.text_for('启用自启动'), QMessageBox.ButtonRole.AcceptRole)
             decline = prompt.addButton(self.text_for('保持关闭'), QMessageBox.ButtonRole.RejectRole)
             prompt.setDefaultButton(decline)
             prompt.setEscapeButton(decline)
             prompt.exec()
             if prompt.clickedButton() == enable:
-                QThreadPool.globalInstance().start(lambda: self.steamvr_startup_enabled.emit(enable_startup()))
+                self.steamvr_worker.start(lambda: self.steamvr_startup_enabled.emit(startup_preference(True) is True))
                 return
-        self.check_release()
+        self.finish_steamvr_startup(True)
 
     def finish_steamvr_startup(self, enabled):
+        self.steamvr_busy = False
         if not self.isVisible():
             return
         if not enabled:
             QMessageBox.warning(self, self.text_for('SteamVR 自启动'),
-                                self.text_for('未能启用自启动。你可以在 SteamVR 设置中开启。'))
+                                self.text_for('未能启用自启动。请在 Pinch 设置中重试。'))
+        self.refresh_steamvr_preference()
         self.check_release()
+
+    def refresh_steamvr_preference(self):
+        if self.portable and self.steamvr_toggle.isVisible() and not self.isMinimized():
+            self.load_steamvr_preference()
+
+    def load_steamvr_preference(self, requested=None):
+        if requested is not None:
+            self.steamvr_writing = True
+            self.steamvr_toggle.setEnabled(False)
+            self.steamvr_message = '正在保存…'
+            self.steamvr_status.setText(self.text_for(self.steamvr_message))
+        elif self.steamvr_busy:
+            return
+        self.steamvr_busy = True
+        self.steamvr_worker.start(
+            lambda: self.steamvr_preference_loaded.emit(startup_preference(requested), requested))
+
+    def show_steamvr_preference(self, enabled, requested):
+        if requested is None and self.steamvr_writing:
+            # A click made during a read takes precedence over that read's result.
+            return
+        self.steamvr_busy = False
+        self.steamvr_writing = False
+        if enabled is not None:
+            self.steamvr_toggle.setChecked(enabled)
+        elif requested is not None:
+            self.steamvr_toggle.setChecked(not requested)
+        self.steamvr_toggle.setEnabled(enabled is not None)
+        if requested is not None and enabled != requested:
+            self.steamvr_message = '未能修改 SteamVR 自启动。'
+        elif enabled is None:
+            self.steamvr_message = 'SteamVR 状态不可用。'
+        else:
+            self.steamvr_message = '与 SteamVR 同步，即时生效'
+        self.steamvr_status.setText(self.text_for(self.steamvr_message))
 
     def settings_page(self, a):
         super().settings_page(a)
+        if self.portable:
+            self.steamvr_toggle = Toggle('随 SteamVR 启动')
+            self.steamvr_toggle.setChecked(False)
+            self.steamvr_toggle.setEnabled(False)
+            self.steamvr_toggle.clicked.connect(self.load_steamvr_preference)
+            self.steamvr_status = lab(self.steamvr_message, 'dim')
+            a.insertLayout(a.count() - 1, line(lab('随 SteamVR 启动', 'h'), None, self.steamvr_status, self.steamvr_toggle))
         self.update_status = lab('', 'dim')
         self.update_button = btn('检查更新', self.check_release)
         a.insertLayout(a.count() - 1, line(lab('Pinch ' + APP_VERSION, 'h'), self.update_status, None, self.update_button))
@@ -330,6 +388,8 @@ class PinchPico(Window):
         self.update_pause()
         self.update_module_label()
         self.render_release()
+        if self.portable:
+            self.steamvr_status.setText(self.text_for(self.steamvr_message))
 
     def toggle(self):
         self.relay.send=not self.relay.send
@@ -632,5 +692,7 @@ def main():
         app.exec()
     finally:
         (win.relay if win else relay).close()
+        if win is not None and win.portable:
+            win.steamvr_worker.waitForDone()
 
 if __name__=='__main__':main()

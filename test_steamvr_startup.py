@@ -5,9 +5,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
 
-from steamvr_startup import APP_KEY, LAUNCH_ARG, enable_startup, register_startup
+from steamvr_startup import APP_KEY, LAUNCH_ARG, register_startup, startup_preference
 
 
 class SteamVRStartupTest(unittest.TestCase):
@@ -34,10 +35,28 @@ class SteamVRStartupTest(unittest.TestCase):
         self.assertFalse(register_startup(self.executable, self.manifest))
         self.apps.setApplicationAutoLaunch.assert_not_called()
 
-    def test_explicit_confirmation_enables_startup(self):
-        self.assertTrue(register_startup(self.executable, self.manifest))
-        self.assertTrue(enable_startup())
-        self.apps.setApplicationAutoLaunch.assert_called_once_with(APP_KEY, True)
+    def test_writes_either_preference_and_reads_steamvr_back(self):
+        self.apps.isApplicationInstalled.return_value = True
+        for preference in (True, False):
+            with self.subTest(preference=preference):
+                self.apps.reset_mock()
+                self.apps.getApplicationAutoLaunch.return_value = preference
+                self.assertIs(startup_preference(preference), preference)
+                self.apps.setApplicationAutoLaunch.assert_called_once_with(APP_KEY, preference)
+                self.apps.getApplicationAutoLaunch.assert_called_once_with(APP_KEY)
+
+    def test_reads_external_changes_without_writing_them_back(self):
+        self.apps.isApplicationInstalled.return_value = True
+        self.apps.getApplicationAutoLaunch.side_effect = [False, True, False]
+        self.assertIs(startup_preference(), False)
+        self.assertIs(startup_preference(), True)
+        self.assertIs(startup_preference(), False)
+        self.apps.setApplicationAutoLaunch.assert_not_called()
+
+    def test_unregistered_application_has_no_preference(self):
+        self.assertIsNone(startup_preference())
+        self.assertIsNone(startup_preference(True))
+        self.apps.setApplicationAutoLaunch.assert_not_called()
 
     def test_existing_steamvr_registration_without_local_manifest_skips_offer(self):
         self.apps.isApplicationInstalled.return_value = True
@@ -74,12 +93,12 @@ class SteamVRStartupTest(unittest.TestCase):
 
     def test_failed_enable_keeps_registration_for_steamvr_settings(self):
         self.assertTrue(register_startup(self.executable, self.manifest))
+        self.apps.isApplicationInstalled.return_value = True
         self.apps.setApplicationAutoLaunch.side_effect = RuntimeError('Unavailable')
         with self.assertLogs('steamvr_startup', 'WARNING'):
-            self.assertFalse(enable_startup())
+            self.assertIsNone(startup_preference(True))
         self.assertTrue(self.manifest.is_file())
         self.apps.removeApplicationManifest.assert_not_called()
-        self.apps.isApplicationInstalled.return_value = True
         self.assertFalse(register_startup(self.executable, self.manifest))
 
     def test_moved_application_can_be_missing_from_steamvr_on_launch(self):
@@ -112,8 +131,60 @@ class SteamVRStartupTest(unittest.TestCase):
     def test_missing_runtime_leaves_no_registration_files(self):
         self.runtime.isRuntimeInstalled.return_value = False
         self.assertFalse(register_startup(self.executable, self.manifest))
+        self.assertIsNone(startup_preference())
         self.runtime.initInternal2.assert_not_called()
         self.assertFalse(self.manifest.exists())
+
+
+class SteamVRSettingsTest(unittest.TestCase):
+    def test_refresh_keeps_keyboard_focus_and_applies_a_click_after_the_read(self):
+        with patch.dict('os.environ', QT_QPA_PLATFORM='offscreen'):
+            from PySide6.QtCore import Qt
+            from PySide6.QtTest import QTest
+            from PySide6.QtWidgets import QApplication
+            import pinch_pico as pinch
+
+            app = QApplication.instance() or QApplication([])
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+        class TestWindow(pinch.PinchPico):
+            settings_dir = directory
+            profile = directory / 'space-pro.json'
+
+        self.enterContext(patch.object(sys, 'frozen', True, create=True))
+        pool = self.enterContext(patch.object(pinch, 'QThreadPool')).return_value
+        preference = self.enterContext(patch.object(pinch, 'startup_preference', side_effect=[False, False, True]))
+        relay = SimpleNamespace(module_version='1.0.1', groups=(), frames=[], configure_groups=lambda groups: None)
+        window = TestWindow(relay)
+        pool.setMaxThreadCount.assert_called_once_with(1)
+        self.addCleanup(window.close)
+        window.timer.stop()
+        window.steamvr_refresh.stop()
+        window.show()
+        window.page(4)
+        pool.start.call_args.args[0]()
+        app.processEvents()
+
+        toggle = window.steamvr_toggle
+        self.assertFalse(toggle.isChecked())
+        toggle.setFocus()
+        app.processEvents()
+        window.refresh_steamvr_preference()
+        self.assertTrue(toggle.hasFocus())
+        self.assertTrue(toggle.isEnabled())
+
+        read = pool.start.call_args.args[0]
+        QTest.keyClick(toggle, Qt.Key.Key_Space)
+        self.assertEqual(pool.start.call_count, 3)
+        write = pool.start.call_args.args[0]
+        read()
+        app.processEvents()
+        self.assertTrue(toggle.isChecked())
+        write()
+        app.processEvents()
+        self.assertTrue(toggle.isChecked())
+        self.assertTrue(toggle.isEnabled())
+        self.assertEqual(preference.call_args_list, [call(None), call(None), call(True)])
 
 
 if __name__ == '__main__':

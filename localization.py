@@ -143,10 +143,16 @@ EN = {
     '更新失败，请重试。': 'Update failed. Try again.',
     'SteamVR 自启动': 'SteamVR startup',
     '要让 Pinch 随 SteamVR 启动吗？': 'Start Pinch with SteamVR?',
-    '之后可在 SteamVR 设置中管理自启动。': 'You can change this later in SteamVR settings.',
+    '可在 Pinch 或 SteamVR 设置中更改。': 'Change this any time in Pinch or SteamVR settings.',
     '启用自启动': 'Enable startup',
     '保持关闭': 'Keep off',
-    '未能启用自启动。你可以在 SteamVR 设置中开启。': 'Could not enable startup. You can enable it in SteamVR settings.',
+    '未能启用自启动。请在 Pinch 设置中重试。': 'Could not enable startup. Try again in Pinch Settings.',
+    '随 SteamVR 启动': 'Start with SteamVR',
+    '正在读取 SteamVR 状态…': 'Reading SteamVR status…',
+    '正在保存…': 'Saving…',
+    'SteamVR 状态不可用。': 'SteamVR status unavailable.',
+    '未能修改 SteamVR 自启动。': 'Could not change SteamVR startup.',
+    '与 SteamVR 同步，即时生效': 'Syncs with SteamVR. Applies immediately.',
 }
 
 

@@ -84,13 +84,16 @@ def register_startup(executable: Path, manifest_path: Path) -> bool:
         return False
 
 
-def enable_startup() -> bool:
+def startup_preference(enabled: bool | None = None) -> bool | None:
+    """Read SteamVR's preference, optionally setting it first."""
     try:
         with steamvr_applications() as apps:
-            if apps is None:
-                return False
-            apps.setApplicationAutoLaunch(APP_KEY, True)
+            if apps is None or not apps.isApplicationInstalled(APP_KEY):
+                return None
+            if enabled is not None:
+                apps.setApplicationAutoLaunch(APP_KEY, enabled)
+            return bool(apps.getApplicationAutoLaunch(APP_KEY))
     except (ImportError, OSError, RuntimeError) as exc:
-        LOGGER.warning('Could not enable SteamVR startup: %s', str(exc) or type(exc).__name__)
-        return False
-    return True
+        log = LOGGER.debug if enabled is None else LOGGER.warning
+        log('Could not access the SteamVR startup preference: %s', str(exc) or type(exc).__name__)
+        return None
