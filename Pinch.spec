@@ -50,6 +50,7 @@ coll = COLLECT(
     exe,
     a.binaries,
     a.datas,
+    Tree('host/runtime', prefix='host/runtime') if Path('host/runtime/dotnet.exe').is_file() else [],
     # Package the repository default, never a developer's local host/config.ini.
     [('host/config.ini', str(Path(SPECPATH) / 'config.default.ini'), 'DATA')],
     [('PinchUpdater.exe', updater.name, 'DATA')],

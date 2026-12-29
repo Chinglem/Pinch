@@ -129,7 +129,10 @@ def independent(row,mix,continuous=False):
         # A wide sideways shift can dominate the distance even after the
         # jaw opens. Release contact relative to the user's closed pose.
         closed_at=sum(weight*model.samples[p]['JawOpen'] for p,weight in nearby)
-        confidence*=1-ramp(row['JawOpen']-closed_at,.025,.20)
+        extra_open=row['JawOpen']-closed_at
+        jaw_span=max(.25,model.samples['张嘴到底']['JawOpen']-closed_at)
+        w['JawDrop']=max(w['JawDrop'],confidence*unit((extra_open-.025)/jaw_span))
+        confidence*=1-ramp(extra_open,.025,.20)
         for key in ('MouthLeft','MouthRight','JawDrop','LipsToward','UpperLipRaiserL','UpperLipRaiserR'):
             target=sum(weight*reference[p][key] for p,weight in nearby)
             w[key]+=confidence*(target-w[key])

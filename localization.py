@@ -32,6 +32,29 @@ POSES_EN = {
 }
 
 EN = {
+    '面捕来源':'Tracking source', 'PICO 互联':'PICO Connect',
+    'Steam Link 面捕端口':'Steam Link tracking port',
+    '与 Steam Link 的 OSC 输出端口保持一致。按回车生效。':'Match the Steam Link OSC output port. Press Enter to apply.',
+    '接收 VRChat 头像切换通知。Steam Link 面捕端口在「实时」页设置。':
+        'Receives VRChat avatar changes. Set the Steam Link tracking port on the Live tab.',
+    '等待 Steam Link 串流':'Waiting for Steam Link',
+    '仅收到眼动，请开启面捕共享':'Eyes only. Enable face sharing.',
+    'Steam Link 数据中断，等待恢复':'Waiting for Steam Link to resume',
+    'Steam Link 端口不可用，请关闭占用端口的程序':'Steam Link port unavailable. Close the other receiver.',
+    'Steam Link 端口与 VRChat 端口冲突':'Steam Link and VRChat ports conflict.',
+    '端口 {} 已用于 VRChat。请输入其他端口，并同步修改 Steam Link 的 OSC 输出端口。':
+        'VRChat uses port {}. Choose a different port here and set Steam Link OSC output to match.',
+    'Steam Link 未提供伸舌数据，原校准已保留。':'No tongue data from Steam Link. Previous calibration kept.',
+    'Steam Link · 面捕与视线':'Steam Link · Face and gaze',
+    'Steam Link · 面捕':'Steam Link · Face',
+    '正在切换面捕来源':'Switching input',
+    '等待面捕输出':'Waiting for tracking output',
+    '已恢复此动作的内置校准。':'Restored the preset for this expression.',
+    '面捕输出组件启动失败':'Could not start the tracking host',
+    '在「实时」页选择 Steam Link。开启 Steam Link 的 OSC、眼动和面捕共享，输出端口设为 9015。关闭占用该端口的 VRCFaceTracking。':
+        'Select Steam Link on the Live tab. Enable OSC, eye and face sharing in Steam Link. Set OSC output to 9015 and close VRCFaceTracking if it uses that port.',
+    '在「实时」页选择 PICO 互联模块版本，开启互联的眼动和面捕，选择 VRCFT 兼容模式。两种来源各自保存校准。':
+        'Choose a PICO Connect module on the Live tab. Enable eye and face tracking in VRCFT compatibility mode. Each source has its own calibration.',
     '左':'Left', '右':'Right', '居中':'Center', '，原校准已保留。':'. Previous calibration kept.',
     '伸舌 {:.0%}   ·   {} {:.1%}   ·   {}':'Tongue out {:.0%}   ·   {} {:.1%}   ·   {}',
     '请稍微伸出舌头':'Stick your tongue out a little', '方向相反，请换到另一侧':'Move to the opposite side',
@@ -46,9 +69,9 @@ EN = {
     '闭唇与抬唇':'Lip lift', '抬眉':'Brow lift', '皱眉':'Brow knit', '提颊与皱鼻':'Scrunch',
     '恢复初始档案':'Restore presets', '立即校准':'Calibrate', '重新校准':'Recalibrate',
     '校准并切换到下一个':'Calibrate and move to next', '取消':'Cancel',
-    '舌头控制':'Tongue control',
+    '舌头控制':'Tongue',
     '调整舌头左右方向输出强度。':'Adjust inferred left and right tongue output.',
-    '声音转口型':'Speaking mouth enhancement', '说话口型增强':'Speaking mouth enhancement',
+    '声音转口型':'Speaking mouth enhancement', '说话口型增强':'Speech enhancement',
     '声音强度':'Voice strength', '口型状态':'Viseme status',
     '眼睛开合   左 --   右 --':'Eye openness   L --   R --',
     '眼睛开合   左 {:.0%}   右 {:.0%}':'Eye openness   L {:.0%}   R {:.0%}',
@@ -81,7 +104,6 @@ EN = {
     '第三方许可':'Third-party notices', '许可原文':'Licenses', '校准目录':'Calibration folder',
     '配置 VRCFT':'Configure VRCFT', '调整':'Tuning', '打开校准目录':'Open calibration folder',
     'OSC 输入':'OSC input', 'OSC 输出':'OSC output', '端口':'UDP port', '自动':'Auto', '保存':'Save',
-    '接收头像切换通知，面捕来自 PICO 互联。':'Receives avatar changes. Tracking comes from PICO Connect.',
     '自动发现 VRChat，也可指定接收设备的端口。':'Discover VRChat automatically or enter the receiving device’s port.',
     '本机监听地址，接收面捕数据。':'Local address for incoming face tracking.',
     '面捕数据发送目标。':'Destination for outgoing face tracking.',
@@ -152,7 +174,7 @@ EN = {
     '正在保存…': 'Saving…',
     'SteamVR 状态不可用。': 'SteamVR status unavailable.',
     '未能修改 SteamVR 自启动。': 'Could not change SteamVR startup.',
-    '与 SteamVR 同步，即时生效': 'Syncs with SteamVR. Applies immediately.',
+    '已与 SteamVR 同步': 'Synced with SteamVR',
 }
 
 
