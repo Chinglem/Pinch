@@ -3,6 +3,7 @@ from pathlib import Path
 from output_vrcft import mapping_loop
 from headset import pico
 import osc_settings
+import steamlink
 from avatar_bits import flatten_parameter_types
 from pinch_osc import _message, _boolean, _bundle, face_blob_packet
 from collections import deque
@@ -11,12 +12,11 @@ ROOT=Path(__file__).resolve().parent
 LOCAL=Path(os.environ['LOCALAPPDATA'])/'PicoSolo'
 MODULE_ID='f3df57d5-1c5b-887d-abb0-be555e14bf09'
 MODULE_VERSIONS=('1.0.0','1.0.1')
-MODULE_VERSION_FILE=LOCAL/'module-version.json'
 OSC_PARAMETER_ROOT='/avatar/parameters/'
 
-def selected_module_version():
+def selected_module_version(directory=LOCAL):
     try:
-        version=json.loads(MODULE_VERSION_FILE.read_text('utf8'))['version']
+        version=json.loads((directory/'module-version.json').read_text('utf8'))['version']
     except (OSError,ValueError,KeyError,TypeError):
         return '1.0.0'
     return version if version in MODULE_VERSIONS else '1.0.0'
@@ -192,48 +192,53 @@ class JawContact:
         t=self.amount
         row['JawOpen']*=1-t
 
+def pico_module(module_version):
+    module_dir=ROOT/'modules'/module_version
+    module_path=module_dir/'VRCFTPicoModule.dll'
+    try:
+        metadata=json.loads((module_dir/'module.json').read_text('utf8'))
+    except (OSError,ValueError) as exc:
+        raise FileNotFoundError(f'缺少 PICO VRCFT {module_version} 模块文件。') from exc
+    if (metadata.get('Version')!=module_version or metadata.get('ModuleId')!=MODULE_ID or
+            metadata.get('DllFileName')!='VRCFTPicoModule.dll' or not module_path.is_file()):
+        raise FileNotFoundError(f'PICO VRCFT {module_version} 模块文件不完整。')
+    return module_path
+
+
 class Session:
-    def __init__(self,module_version='1.0.0'):
+    def __init__(self,module_version='1.0.0',steamlink_port=None,send=True,*,osc=None):
         if module_version not in MODULE_VERSIONS:
             raise ValueError('不支持的 PICO VRCFT 模块版本。')
         LOCAL.mkdir(exist_ok=True)
-        module_dir=ROOT/'modules'/module_version
-        metadata_path=module_dir/'module.json'
-        module_path=module_dir/'VRCFTPicoModule.dll'
-        try:
-            metadata=json.loads(metadata_path.read_text('utf8'))
-        except (OSError,ValueError) as exc:
-            raise FileNotFoundError(f'缺少 PICO VRCFT {module_version} 模块文件。') from exc
-        if (metadata.get('Version')!=module_version or metadata.get('ModuleId')!=MODULE_ID or
-                metadata.get('DllFileName')!='VRCFTPicoModule.dll' or not module_path.is_file()):
-            raise FileNotFoundError(f'PICO VRCFT {module_version} 模块文件不完整。')
+        self.steamlink=steamlink.SteamLink(steamlink_port) if steamlink_port is not None else None
+        module_path=None if self.steamlink else pico_module(module_version)
         self.module_version=module_version
-        self.osc=osc_settings.load(LOCAL,True)
+        self.osc=osc_settings.load(LOCAL,True) if osc is None else osc
         self.tmp=tempfile.TemporaryDirectory(prefix='PicoSolo-',ignore_cleanup_errors=True)
         self.dir=Path(self.tmp.name)
         for f in (ROOT/'host').iterdir():
             if f.is_file() and f.name!='VRCFTPicoModule.dll' and f.suffix in ('.dll','.ini','.json','.exe'):
                 shutil.copyfile(f,self.dir/f.name)
-        runtime=ROOT/'host'/'runtime'
-        if runtime.is_dir():
-            shutil.copytree(runtime,self.dir,dirs_exist_ok=True)
-        shutil.copyfile(module_path,self.dir/'VRCFTPicoModule.dll')
+        if module_path:
+            shutil.copyfile(module_path,self.dir/'VRCFTPicoModule.dll')
         self.csv=self.dir/'SpaceProRaw.csv'
-        self.mem=mmap.mmap(-1,512,tagname='PicoSoloTemplateV1')
-        self.mem[:]=bytes(512)
+        size=steamlink.RAW_OFFSET+steamlink.RAW_FRAME.size if self.steamlink else 512
+        self.mem=mmap.mmap(-1,size,tagname='PicoSoloTemplateV1')
+        self.mem[:]=bytes(size)
         self.frames=deque(maxlen=3)
         self.settings=True,.92,True,0.
         self.speech_config=None
         self.speech_mode=''
         self.contact=JawContact()
-        self.send=True
+        self.send=send
         self.report=['','']
         self.stop=threading.Event()
         self.endpoint=(None,None,{},False,'正在检测 VRChat')
         self.row={}
         self.compatible=False
         self.native_face=False
-        self.status='正在连接 PICO'
+        self.status='等待 Steam Link 串流' if self.steamlink else '正在连接 PICO'
+        self.host_ready=False
         self.count=0
         self.samples=0
         self.configure_groups((1.,)*15)
@@ -244,6 +249,12 @@ class Session:
         for t in self.threads:t.start()
 
     def read(self):
+        if self.steamlink:
+            if steamlink.port_conflict(self.osc,self.steamlink.port):
+                self.steamlink.error='Steam Link 端口与 VRChat 端口冲突'
+                return
+            self.steamlink.listen(self.stop,self.publish_steamlink)
+            return
         while not self.stop.is_set():
             try:
                 for row,meta in pico(self.csv,.004,self.stop,latest=True):
@@ -255,11 +266,20 @@ class Session:
             except (OSError,ValueError):pass
             self.stop.wait(.15)
 
+    def publish_steamlink(self,row,meta,raw):
+        # A zero sequence invalidates the frame while its floats are copied.
+        stamp=time.monotonic()
+        steamlink.RAW_FRAME.pack_into(self.mem,steamlink.RAW_OFFSET,0,tick_ms(),*raw)
+        struct.pack_into('<q',self.mem,steamlink.RAW_OFFSET,time.monotonic_ns())
+        self.frames.append((stamp,row,meta))
+        self.samples+=1
+
     def start_host(self,log,*args):
-        portable=self.dir/'dotnet.exe'
+        portable=ROOT/'host'/'runtime'/'dotnet.exe'
+        if not portable.is_file():portable=self.dir/'dotnet.exe'
         env=os.environ.copy()
         if portable.is_file():
-            env.update(DOTNET_ROOT=str(self.dir),DOTNET_ROOT_X64=str(self.dir),
+            env.update(DOTNET_ROOT=str(portable.parent),DOTNET_ROOT_X64=str(portable.parent),
                        DOTNET_MULTILEVEL_LOOKUP='0')
         command=[str(portable) if portable.is_file() else 'dotnet','PicoHost.dll',str(os.getpid()),*args]
         return subprocess.Popen(command,env=env,cwd=self.dir,stdout=subprocess.PIPE,
@@ -274,6 +294,8 @@ class Session:
                     for line in self.query_proc.stdout:
                         if self.stop.is_set():return
                         update=route_endpoint(connection_update(line.strip()),self.osc)
+                        if self.steamlink and update[0]==self.steamlink.port and self.osc['output_ip']=='127.0.0.1':
+                            update=(None,None,{},False,'Steam Link 端口与 VRChat 端口冲突')
                         if update!=self.endpoint:self.endpoint=update
             except (OSError,ValueError,KeyError,IndexError,TypeError,AttributeError) as exc:
                 self.status=str(exc)[:80]
@@ -298,12 +320,14 @@ class Session:
             while not self.stop.is_set():
                 try:
                     with open(LOCAL/'host.log','wb') as log:
-                        self.proc=self.start_host(log)
+                        self.proc=self.start_host(log,'--steamlink') if self.steamlink else self.start_host(log)
                         if self.stop.is_set():return
                         pipe=self.proc.stdout
                         keys=pipe.readline().decode().strip().split(',')
                         if not any(k in keys for k in ('v1f|JawOpen','v2f|v2/JawOpen')):
+                            if self.steamlink:raise RuntimeError('面捕输出组件启动失败')
                             raise RuntimeError('采集启动失败，请关闭 VRCFT 并检查 PICO 互联')
+                        self.host_ready=True
                         decoder=struct.Struct('<q%df'%len(keys))
                         previous={}
                         refresh=0
@@ -314,7 +338,7 @@ class Session:
                             values=decoder.unpack(data)
                             if tick_ms()-values[0]>35:continue
                             if not self.frames or time.monotonic()-self.frames[-1][0]>.15:
-                                self.status='等待头显数据 · 请检查 PICO 互联'
+                                self.status='等待 Steam Link 串流' if self.steamlink else '等待头显数据 · 请检查 PICO 互联'
                                 self.row={}
                                 continue
                             endpoint=self.endpoint
@@ -325,7 +349,7 @@ class Session:
                                 plan=(basis_layout(keys) if self.osc.get('output_target')=='basis'
                                       else layout(types,keys))
                                 self.native_face=full_face and all(f'blob/{i:03d}' in keys for i in range(102))
-                                self.compatible=self.native_face or any(plan)
+                                self.compatible=bool(port and (self.native_face or any(plan)))
                             channels=dict(zip(keys,values[1:]))
                             if not all(map(math.isfinite,channels.values())):continue
                             row={}
@@ -363,6 +387,8 @@ class Session:
                                 self.status=f"OSC → {self.osc['output_ip']}:{port} · {kind}"
                 except (OSError,RuntimeError,ValueError) as e:self.status=str(e)[:48]
                 finally:
+                    self.host_ready=False
+                    self.row={}
                     if self.proc:
                         self.proc.kill()
                         self.proc.wait()

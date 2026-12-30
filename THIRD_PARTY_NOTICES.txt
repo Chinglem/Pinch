@@ -21,5 +21,8 @@ https://github.com/getsentry/sentry-dotnet/tree/6.0.0
 https://code.qt.io/cgit/pyside/pyside-setup.git/tree/?h=v6.8.3
 https://download.qt.io/archive/qt/6.8/6.8.3/
 • .NET 10 Runtime，见 https://github.com/dotnet/runtime
+• pyopenvr 2.18.401 和 Valve OpenVR 2.18.4，BSD 3-Clause。见 licenses/PyOpenVR.txt 和 licenses/OpenVR.txt。
+https://github.com/cmbruns/pyopenvr
+https://github.com/ValveSoftware/openvr/tree/v2.18.4
 • PICO 互联和 PICO 面捕模块（VRCFTPicoModule.dll）由 PICO 提供，遵循官方条款。模块对比版附带 PICO 官方 VRCFTPicoModule.dll 1.0.0 和 1.0.1。
 https://bytedance.larkoffice.com/wiki/T98GwHdHPizpxJkpRaWcJAkEnMc

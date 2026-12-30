@@ -23,9 +23,14 @@ class PicoHost {
         using var writer=new BinaryWriter(Console.OpenStandardOutput());
         Console.SetOut(Console.Error);
         try {
-            var ok=mod.Initialize(true,true);
-            Console.Error.WriteLine($"Eye={ok.Item1} Face={ok.Item2}");
-            if(!ok.Item2) throw new Exception("PICO Connect unavailable");
+            bool steamLink=args.Length>1 && args[1]=="--steamlink";
+            if(steamLink){
+                mod.InitializeSteamLink();
+            }else{
+                var ok=mod.Initialize(true,true);
+                Console.Error.WriteLine($"Eye={ok.Item1} Face={ok.Item2}");
+                if(!ok.Item2) throw new Exception("PICO Connect unavailable");
+            }
             // Use the same combined eye, lip and brow functions as the bundled VRCFT Core.
             var channels=new Dictionary<string,Func<UnifiedTrackingData,float>>();
             var boolChannels=new Dictionary<string,Func<UnifiedTrackingData,bool>>();
@@ -60,10 +65,19 @@ class PicoHost {
             var clock=Stopwatch.StartNew();
             long next=0;
             while(true) {
-                mod.Update();
+                if(steamLink){
+                    if(!mod.ReadSteamLink()){
+                        Thread.Sleep(4);
+                        continue;
+                    }
+                }else{
+                    mod.Update();
+                }
                 var d=UnifiedTracking.Data;
-                d.Shapes[(int)VRCFaceTracking.Core.Params.Expressions.UnifiedExpressions.CheekSuckLeft].Weight=0;
-                d.Shapes[(int)VRCFaceTracking.Core.Params.Expressions.UnifiedExpressions.CheekSuckRight].Weight=0;
+                if(!steamLink){
+                    d.Shapes[(int)VRCFaceTracking.Core.Params.Expressions.UnifiedExpressions.CheekSuckLeft].Weight=0;
+                    d.Shapes[(int)VRCFaceTracking.Core.Params.Expressions.UnifiedExpressions.CheekSuckRight].Weight=0;
+                }
                 d.CopyTo(ref faceBlob);
                 int i=0;
                 foreach(var get in allChannels.Values) buf[i++]=get(d);

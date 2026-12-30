@@ -1,16 +1,47 @@
 """Pinch UI with direct PICO tracking."""
 import sys, os, ctypes, time
+from functools import partial
 from pathlib import Path
+from shutil import rmtree
+from threading import Event
 from localization import translate
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QSignalBlocker, QThreadPool, QTimer, Qt, Signal
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QComboBox, QInputDialog, QProgressDialog, QSpinBox, QWidget
 from pinch import Window, Toggle, QApplication, QMessageBox, STYLE, btn, lab, card, line, layout, slider, read, write, POSES
-from pico_solo import Session, LOCAL, MODULE_VERSIONS, MODULE_VERSION_FILE, selected_module_version
+from pico_solo import Session, LOCAL, MODULE_VERSIONS, selected_module_version
+import osc_settings
+import steamlink
 import output_vrcft as mapping
 import speech
 from microphone import Microphone
 from live_faces import Bars, TemplateFace, compare
+from portable_update import UpdateCancelled, launch_updater, prepare_update
+from release_check import APP_VERSION, ReleaseCheck, release_url
+from steamvr_startup import LAUNCH_ARG, register_startup, startup_preference
+from update_helper import APP_MUTEX, UPDATE_STAGE_ARG, mark_update_ready
+
+
+def input_preferences(directory):
+    saved = read(directory/'tracking-input.json', {})
+    if not isinstance(saved, dict):
+        saved = {}
+    source = saved.get('source')
+    port = saved.get('port')
+    if source != 'steamlink' and source not in MODULE_VERSIONS:
+        source = selected_module_version(directory)
+    if type(port) is not int or not 1 <= port <= 65535:
+        port = steamlink.DEFAULT_PORT
+    return source, port
+
 
 class Direct(Session):
+    @classmethod
+    def connect(cls, source, port, send=True, *, osc=None):
+        if source == 'steamlink':
+            return cls(steamlink_port=port, send=send, osc=osc)
+        return cls(source, send=send, osc=osc)
+
     @property
     def latest(self):
         if not self.frames:return {}
@@ -18,6 +49,11 @@ class Direct(Session):
         return {k:(stamp,v) for k,v in row.items()}
 
 class PinchPico(Window):
+    steamvr_registered = Signal(bool)
+    steamvr_startup_enabled = Signal(bool)
+    steamvr_preference_loaded = Signal(object, object)
+    update_progressed = Signal(int)
+    update_prepared = Signal(object, str)
     settings_dir=LOCAL
     direct_input=True
     profile=LOCAL/'space-pro.json'
@@ -28,6 +64,232 @@ class PinchPico(Window):
     default_groups=mapping.preset.get('groups',{})
     interp_hint='平滑相邻采样之间的表情变化'
     no_signal='请在 PICO 互联开启面捕并连接头显。'
+
+    def __init__(self, relay):
+        self.pico_profile = self.profile
+        if getattr(relay, 'steamlink', None):
+            self.profile = self.settings_dir/'steamlink.json'
+        self.update_tag = ''
+        self.update_message = ''
+        self.offered_update = ''
+        self.update_cancel = None
+        self.portable = bool(getattr(sys, 'frozen', False))
+        self.steamvr_busy = False
+        self.steamvr_writing = False
+        self.steamvr_message = '正在读取 SteamVR 状态…'
+        super().__init__(relay)
+        self.update_link = btn('', self.offer_release_update, 'text')
+        self.update_link.hide()
+        self.header.insertWidget(self.header.count() - 1, self.update_link)
+        self.release_check = ReleaseCheck(self)
+        self.release_check.finished.connect(self.release_checked)
+        self.update_progressed.connect(self.show_update_progress, Qt.ConnectionType.QueuedConnection)
+        self.update_prepared.connect(self.install_prepared_update, Qt.ConnectionType.QueuedConnection)
+        self.steamvr_registered.connect(self.offer_steamvr_startup, Qt.ConnectionType.QueuedConnection)
+        self.steamvr_startup_enabled.connect(self.finish_steamvr_startup, Qt.ConnectionType.QueuedConnection)
+        if self.portable:
+            self.steamvr_worker = QThreadPool(self)
+            self.steamvr_worker.setMaxThreadCount(1)
+            self.steamvr_preference_loaded.connect(self.show_steamvr_preference, Qt.ConnectionType.QueuedConnection)
+            self.stack.currentChanged.connect(lambda _: self.refresh_steamvr_preference())
+            self.steamvr_refresh = QTimer(self)
+            self.steamvr_refresh.setInterval(3_000)
+            self.steamvr_refresh.timeout.connect(self.refresh_steamvr_preference)
+            self.steamvr_refresh.start()
+
+    def register_with_steamvr(self):
+        self.steamvr_busy = True
+        executable = Path(sys.executable)
+        manifest_path = self.settings_dir / 'pinch.vrmanifest'
+
+        def register():
+            self.steamvr_registered.emit(register_startup(executable, manifest_path))
+
+        self.steamvr_worker.start(register)
+
+    def offer_steamvr_startup(self, first_registration):
+        if not self.isVisible():
+            return
+        if first_registration:
+            prompt = QMessageBox(self)
+            prompt.setWindowTitle(self.text_for('SteamVR 自启动'))
+            prompt.setText(self.text_for('要让 Pinch 随 SteamVR 启动吗？'))
+            prompt.setInformativeText(self.text_for('可在 Pinch 或 SteamVR 设置中更改。'))
+            enable = prompt.addButton(self.text_for('启用自启动'), QMessageBox.ButtonRole.AcceptRole)
+            decline = prompt.addButton(self.text_for('保持关闭'), QMessageBox.ButtonRole.RejectRole)
+            prompt.setDefaultButton(decline)
+            prompt.setEscapeButton(decline)
+            prompt.exec()
+            if prompt.clickedButton() == enable:
+                self.steamvr_worker.start(lambda: self.steamvr_startup_enabled.emit(startup_preference(True) is True))
+                return
+        self.finish_steamvr_startup(True)
+
+    def finish_steamvr_startup(self, enabled):
+        self.steamvr_busy = False
+        if not self.isVisible():
+            return
+        if not enabled:
+            QMessageBox.warning(self, self.text_for('SteamVR 自启动'),
+                                self.text_for('未能启用自启动。请在 Pinch 设置中重试。'))
+        self.refresh_steamvr_preference()
+        self.check_release()
+
+    def refresh_steamvr_preference(self):
+        if self.portable and self.steamvr_toggle.isVisible() and not self.isMinimized():
+            self.load_steamvr_preference()
+
+    def load_steamvr_preference(self, requested=None):
+        if requested is not None:
+            self.steamvr_writing = True
+            self.steamvr_toggle.setEnabled(False)
+            self.steamvr_message = '正在保存…'
+            self.steamvr_status.setText(self.text_for(self.steamvr_message))
+        elif self.steamvr_busy:
+            return
+        self.steamvr_busy = True
+        self.steamvr_worker.start(
+            lambda: self.steamvr_preference_loaded.emit(startup_preference(requested), requested))
+
+    def show_steamvr_preference(self, enabled, requested):
+        if requested is None and self.steamvr_writing:
+            # A click made during a read takes precedence over that read's result.
+            return
+        self.steamvr_busy = False
+        self.steamvr_writing = False
+        if enabled is not None:
+            self.steamvr_toggle.setChecked(enabled)
+        elif requested is not None:
+            self.steamvr_toggle.setChecked(not requested)
+        self.steamvr_toggle.setEnabled(enabled is not None)
+        if requested is not None and enabled != requested:
+            self.steamvr_message = '未能修改 SteamVR 自启动。'
+        elif enabled is None:
+            self.steamvr_message = 'SteamVR 状态不可用。'
+        else:
+            self.steamvr_message = '已与 SteamVR 同步'
+        self.steamvr_status.setText(self.text_for(self.steamvr_message))
+
+    def settings_page(self, a):
+        super().settings_page(a)
+        if self.portable:
+            self.steamvr_toggle = Toggle('随 SteamVR 启动')
+            self.steamvr_toggle.setChecked(False)
+            self.steamvr_toggle.setEnabled(False)
+            self.steamvr_toggle.clicked.connect(self.load_steamvr_preference)
+            self.steamvr_status = lab(self.steamvr_message, 'dim')
+            a.insertLayout(a.count() - 1, line(lab('随 SteamVR 启动', 'h'), None, self.steamvr_status, self.steamvr_toggle))
+        self.update_status = lab('', 'dim')
+        self.update_button = btn('检查更新', self.check_release)
+        a.insertLayout(a.count() - 1, line(lab('Pinch ' + APP_VERSION, 'h'), self.update_status, None, self.update_button))
+
+    def check_release(self):
+        if self.update_cancel is not None:
+            return
+        self.update_message = '正在检查更新…'
+        self.update_button.setEnabled(False)
+        self.update_link.setEnabled(False)
+        self.render_release()
+        self.release_check.check()
+
+    def release_checked(self, tag):
+        idle = self.update_cancel is None
+        self.update_button.setEnabled(idle)
+        self.update_link.setEnabled(idle)
+        if tag is None:
+            self.update_message = '检查更新失败，请重试。'
+        else:
+            self.update_tag = tag
+            self.update_message = '发现新版本 {}' if tag else '已是最新版本。'
+        self.render_release()
+        if self.portable and tag and tag != self.offered_update:
+            self.offered_update = tag
+            QTimer.singleShot(0, self, self.offer_release_update)
+
+    def render_release(self):
+        self.update_status.setText(self.text_for(self.update_message).format(self.update_tag))
+        if hasattr(self, 'update_link'):
+            label = '更新至 {}' if self.portable else '查看更新 {}'
+            self.update_link.setText(self.text_for(label).format(self.update_tag))
+            self.update_link.setVisible(bool(self.update_tag))
+
+    def offer_release_update(self):
+        if not self.update_tag or self.update_cancel is not None:
+            return
+        if not self.portable:
+            QDesktopServices.openUrl(release_url(self.update_tag))
+            return
+
+        prompt = QMessageBox(self)
+        prompt.setWindowTitle(self.text_for('Pinch 更新'))
+        prompt.setText(self.text_for('发现新版本 {}').format(self.update_tag))
+        prompt.setInformativeText(self.text_for('要下载并安装新版吗？安装完成后 Pinch 会自动重启。'))
+        accept = prompt.addButton(self.text_for('下载并更新'), QMessageBox.ButtonRole.AcceptRole)
+        later = prompt.addButton(self.text_for('稍后'), QMessageBox.ButtonRole.RejectRole)
+        prompt.setDefaultButton(later)
+        prompt.exec()
+        if prompt.clickedButton() == accept:
+            self.download_release(self.update_tag)
+
+    def download_release(self, tag):
+        self.update_cancel = cancelled = Event()
+        self.update_button.setEnabled(False)
+        self.update_link.setEnabled(False)
+        dialog = QProgressDialog(self.text_for('正在下载更新…'), self.text_for('取消'), 0, 100, self)
+        dialog.setWindowTitle(self.text_for('Pinch 更新'))
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.canceled.connect(cancelled.set)
+        dialog.setValue(0)
+        self.update_dialog = dialog
+        install_dir = Path(sys.executable).resolve().parent
+        progress, prepared = self.update_progressed, self.update_prepared
+
+        def download():
+            try:
+                stage = prepare_update(tag, install_dir, cancelled.is_set, progress.emit)
+                if cancelled.is_set():
+                    rmtree(stage, ignore_errors=True)
+                    raise UpdateCancelled
+            except UpdateCancelled:
+                prepared.emit(None, '')
+            except Exception as exc:
+                prepared.emit(None, str(exc) or type(exc).__name__)
+            else:
+                prepared.emit(stage, '')
+
+        QThreadPool.globalInstance().start(download)
+
+    def show_update_progress(self, percent):
+        if self.update_cancel is not None and not self.update_cancel.is_set():
+            self.update_dialog.setValue(percent)
+            if percent == 100:
+                self.update_dialog.setLabelText(self.text_for('正在验证并准备更新…'))
+
+    def install_prepared_update(self, stage, error):
+        cancelled = self.update_cancel.is_set()
+        self.update_cancel = None
+        self.update_dialog.hide()
+        self.update_dialog.deleteLater()
+        self.update_button.setEnabled(True)
+        self.update_link.setEnabled(True)
+        if cancelled:
+            if stage is not None:
+                rmtree(stage, ignore_errors=True)
+            return
+        if stage is not None:
+            try:
+                launch_updater(stage.parent, stage, os.getpid(), self.english)
+            except (OSError, ValueError) as exc:
+                rmtree(stage, ignore_errors=True)
+                error = str(exc)
+            else:
+                self.close()
+                return
+        if error:
+            QMessageBox.warning(self, self.text_for('Pinch 更新'),
+                                self.text_for('更新失败，请重试。') + '\n\n' + error)
 
     def load_data(self):
         saved=read(self.profile,[{},{}])
@@ -91,65 +353,99 @@ class PinchPico(Window):
         self.mic=None
         self.mic_error=False
         self.pause=btn('暂停输出',self.toggle)
-        a.itemAt(a.count()-1).layout().insertWidget(2,self.pause)
-        self.module_version=self.relay.module_version
-        self.module_button=btn('',self.switch_module)
-        a.itemAt(a.count()-1).layout().insertWidget(3,self.module_button)
-        self.update_module_label()
+        controls=a.itemAt(a.count()-1).layout()
+        controls.insertWidget(2,self.pause)
+        self.input_source=QComboBox()
+        self.input_source.setAccessibleName('面捕来源')
+        for version in MODULE_VERSIONS:
+            self.input_source.addItem('',version)
+        self.input_source.addItem('Steam Link','steamlink')
+        self.port_label=lab('端口','dim')
+        self.link_port=QSpinBox()
+        self.link_port.setAccessibleName('Steam Link 面捕端口')
+        self.link_port.setRange(1,65535)
+        self.link_port.setStyleSheet('background:#303030;border:1px solid #555;border-radius:6px;padding:6px')
+        self.link_port.setMinimumWidth(90)
+        for index,widget in enumerate((lab('面捕来源','h'),self.input_source,self.port_label,self.link_port)):
+            controls.insertWidget(index,widget)
+        self.show_input()
+        self.input_source.activated.connect(self.switch_input)
+        self.link_port.editingFinished.connect(self.switch_input)
 
-    def switch_module(self):
-        if not self.module_button.isEnabled():return
+    def show_input(self):
+        link=getattr(self.relay,'steamlink',None)
+        source='steamlink' if link else getattr(self.relay,'module_version',MODULE_VERSIONS[0])
+        self.input_source.setCurrentIndex(self.input_source.findData(source))
+        for index,version in enumerate(MODULE_VERSIONS):
+            self.input_source.setItemText(index,self.text_for('PICO 互联')+' '+version)
+        self.link_port.setValue(link.port if link else input_preferences(self.settings_dir)[1])
+        self.link_port.setToolTip(self.text_for('与 Steam Link 的 OSC 输出端口保持一致。按回车生效。'))
+        self.link_port.setVisible(bool(link))
+        self.port_label.setVisible(bool(link))
+
+    def input_conflict(self,values):
+        link=getattr(self.relay,'steamlink',None)
+        return link and steamlink.port_conflict(values,link.port)
+
+    def switch_input(self):
         old=self.relay
-        previous=old.module_version
-        target=MODULE_VERSIONS[1] if previous==MODULE_VERSIONS[0] else MODULE_VERSIONS[0]
-        sending=old.send
-        self.module_button.setEnabled(False)
-        self.status.setText(self.text_for('正在切换 VRCFT 模块'))
+        previous='steamlink' if old.steamlink else old.module_version
+        previous_port=old.steamlink.port if old.steamlink else input_preferences(self.settings_dir)[1]
+        source=self.input_source.currentData()
+        port=self.link_port.value()
+        if (source,port)==(previous,previous_port):return
+        # Settings saved since startup apply to the next session. Validate and
+        # start it with the same snapshot, keeping the active session until then.
+        osc = osc_settings.load(self.settings_dir, True)
+        if source == 'steamlink':
+            # Opening a modal dialog can fire editingFinished again on focus loss.
+            with QSignalBlocker(self.link_port):
+                while steamlink.port_conflict(osc, port):
+                    port, accepted = QInputDialog.getInt(
+                        self, self.text_for('Steam Link 面捕端口'),
+                        self.text_for('端口 {} 已用于 VRChat。请输入其他端口，并同步修改 Steam Link 的 OSC 输出端口。').format(port),
+                        port, 1, 65535)
+                    if not accepted or (previous == source and port == previous_port):
+                        self.show_input()
+                        return
+        self.snapshot=None
+        self.status.setText(self.text_for('正在切换面捕来源'))
         old.close()
         try:
-            relay=Direct(target)
+            self.relay=Direct.connect(source,port,old.send,osc=osc)
         except (OSError,ValueError) as exc:
             try:
-                self.relay=Direct(previous)
-                self.relay.send=sending
-                self.configure()
-                self.rate_counts=(self.relay.samples,self.relay.count)
-                self.graph.points.clear()
+                self.relay=Direct.connect(previous,previous_port,old.send,osc=old.osc)
             except (OSError,ValueError) as restore_exc:
-                self.relay=old
                 QMessageBox.critical(self,self.text_for('模块切换失败'),str(restore_exc))
-                self.module_button.setEnabled(True)
-                self.update_module_label()
                 self.close()
                 return
-            self.module_button.setEnabled(True)
-            self.update_pause()
-            self.update_module_label()
+            self.show_input()
             QMessageBox.warning(self,self.text_for('模块切换失败'),self.text_for('已恢复原模块。')+'\n'+str(exc))
-            return
-        self.relay=relay
-        self.module_version=target
-        self.relay.send=sending
-        try:
-            write(MODULE_VERSION_FILE,{'version':target})
-            self.configure()
-        except OSError:
-            pass
+        else:
+            self.osc_current=self.relay.osc
+            self.profile=self.settings_dir/'steamlink.json' if self.relay.steamlink else self.pico_profile
+            self.data=self.load_data()
+            try:
+                write(self.settings_dir/'tracking-input.json',dict(source=source,port=port))
+            except OSError:
+                QMessageBox.warning(self,'Pinch',self.text_for('设置保存失败'))
+        self.refresh(max(0,self.list.currentRow()))
+        self.rate_at=time.monotonic()
         self.rate_counts=(self.relay.samples,self.relay.count)
         self.graph.points.clear()
-        self.module_button.setEnabled(True)
-        self.update_pause()
-        self.update_module_label()
-
-    def update_module_label(self):
-        if hasattr(self,'module_button'):
-            target=MODULE_VERSIONS[1] if self.module_version==MODULE_VERSIONS[0] else MODULE_VERSIONS[0]
-            self.module_button.setText(self.text_for('VRCFT 模块 {} · 点击切换到 {}').format(self.module_version,target))
+        self.graph.rate=(0,0)
+        self.show_input()
+        self.update_graph()
 
     def apply_language(self):
         super().apply_language()
+        self.live_faces.empty_text=self.text_for('等待头显数据')
         self.update_pause()
-        self.update_module_label()
+        self.show_input()
+        self.render_release()
+        if self.portable:
+            self.steamvr_status.setText(self.text_for(self.steamvr_message))
 
     def toggle(self):
         self.relay.send=not self.relay.send
@@ -199,11 +495,14 @@ class PinchPico(Window):
             self.direction_hint.hide(); return
         self.direction_hint.show()
         if not self.live():
-            self.direction_hint.setText(self.text_for('等待头显数据 · 请检查 PICO 互联'))
+            self.direction_hint.setText(self.text_for(self.waiting_state()))
             return
-        row=self.relay.frames[-1][1]
-        if not {'TongueOut','MouthLeft','MouthRight'}<=row.keys():
+        _,row,meta=self.relay.frames[-1]
+        if not meta.get('complete',True) or not {'TongueOut','MouthLeft','MouthRight'}<=row.keys():
             self.direction_hint.setText(self.text_for('面捕通道不完整，原校准已保留。'))
+            return
+        if not meta.get('tongue',True):
+            self.direction_hint.setText(self.text_for('Steam Link 未提供伸舌数据，原校准已保留。'))
             return
         dx=mapping.tongue_offset(row,self.rows)
         direction='左' if dx<=-.018 else '右' if dx>=.018 else '居中'
@@ -215,9 +514,9 @@ class PinchPico(Window):
         # Freeze on press. A cancelled click never commits the frame.
         self.snapshot=None
         if not self.relay.frames:return
-        stamp,row,_=self.relay.frames[-1]
+        stamp,row,meta=self.relay.frames[-1]
         if time.monotonic()-stamp<.15:
-            self.snapshot=(self.list.currentRow(),row.copy())
+            self.snapshot=(self.list.currentRow(),row.copy(),meta)
 
     def start(self):
         k=self.list.currentRow()
@@ -232,9 +531,15 @@ class PinchPico(Window):
         pose=self.poses[k]
         weights=snapshot[1]
         required=mapping.data['samples']['自然放松'].keys()
-        if not required<=weights.keys():
+        if not required<=weights.keys() or not snapshot[2].get('complete',True):
             self.msg.setText(self.text_for('面捕通道不完整，原校准已保留。'))
             return
+        if not snapshot[2].get('tongue',True):
+            if pose in mapping.TONGUE_SIDES or pose=='伸舌':
+                self.msg.setText(self.text_for('Steam Link 未提供伸舌数据，原校准已保留。'))
+                return
+            # Older 63-channel senders can still calibrate non-tongue poses.
+            weights['TongueOut']=0.
         if pose in mapping.TONGUE_SIDES:
             hint=mapping.tongue_hint(pose,weights,self.rows)
             if hint:
@@ -259,6 +564,26 @@ class PinchPico(Window):
         if self.list.currentRow()==current and self.msg.text()==self.text_for('已保存当前帧'):
             if current+1<self.list.count():
                 self.list.setCurrentRow(current+1)
+
+    def clear_pose(self):
+        # The PICO mapper needs its neutral, jaw and smile anchors at all times.
+        index=self.list.currentRow()
+        if index<0 or self.job:return
+        pose=self.poses[index]
+        presets=mapping.data['samples']
+        if pose not in presets:
+            super().clear_pose()
+            return
+        updated=dict(self.rows)
+        updated[pose]=presets[pose]
+        try:
+            write(self.profile,[self.data[0],updated])
+        except OSError:
+            self.msg.setText(self.text_for('校准保存失败，原校准已保留。'))
+            return
+        self.data[1]=updated
+        self.refresh(index)
+        self.msg.setText(self.text_for('已恢复此动作的内置校准。'))
 
     def restore(self):
         if self.job:return
@@ -319,6 +644,14 @@ class PinchPico(Window):
     def live(self):
         return bool(self.relay.frames and time.monotonic()-self.relay.frames[-1][0]<.15)
 
+    def waiting_state(self):
+        link=getattr(self.relay,'steamlink',None)
+        if not link:return '等待头显数据 · 请检查 PICO 互联'
+        if link.error:return link.error
+        if time.monotonic()-link.last_eye<.3:return '仅收到眼动，请开启面捕共享'
+        if link.last_face:return 'Steam Link 数据中断，等待恢复'
+        return '等待 Steam Link 串流'
+
     def preview_face(self,raw,output):
         calibrated=self.power.isChecked()
         # PICO supplies extension, with lateral direction inferred by the output mapper.
@@ -361,8 +694,10 @@ class PinchPico(Window):
             self.preview_face(raw,row)
         else:
             self.live_faces.pairs=None
-        if not self.live() or not row:
-            state='面捕没有数据'
+        if not live:
+            state=self.waiting_state()
+        elif not row:
+            state=r.status if not getattr(r,'host_ready',True) else '等待面捕输出'
         elif port is None:
             state=reason
         elif not r.compatible:
@@ -372,8 +707,14 @@ class PinchPico(Window):
         else:
             state='OSC 发送中' if getattr(r,'osc',{}).get('output_port') else '已连接'
         self.status.setText(self.text_for(state))
-        self.status.setToolTip(self.text_for(reason if not port else r.status))
+        self.status.setToolTip(self.text_for(state if not live else reason if not port else r.status))
+        link=getattr(r,'steamlink',None)
         self.graph.device='实时数据'
+        if link:
+            if live:
+                self.graph.device='Steam Link · 面捕与视线' if now-link.last_eye<.3 else 'Steam Link · 面捕'
+            else:
+                self.graph.device=f'Steam Link  ·  127.0.0.1:{link.port}'
         point=None
         if live and row:
             point=(row.get('JawOpen',0),
@@ -392,14 +733,16 @@ class PinchPico(Window):
             except OSError:self.status.setText(self.text_for('设置保存失败'))
 
     def closeEvent(self,event):
+        if self.update_cancel is not None:
+            self.update_cancel.set()
         if self.mic is not None:self.mic.close();self.mic=None
         super().closeEvent(event)
 
     def help(self,a):
         b=card(a,26)
         b.addWidget(lab('快速上手','title'))
-        for h,t in [('连接头显','在 PICO 互联中开启眼动和面捕，选择 VRCFT 兼容模式。保持 VRCFaceTracking 和其他面捕程序关闭。'),
-                    ('模块对比','实时页按钮可在 PICO 官方 VRCFT 模块 1.0.0 与 1.0.1 之间切换。切换会先停止当前模块再启动另一版，Pinch 校准与设置保持不变。为避免模块冲突，请关闭 VRCFaceTracking 桌面程序。'),
+        for h,t in [('Steam Link','在「实时」页选择 Steam Link。开启 Steam Link 的 OSC、眼动和面捕共享，输出端口设为 9015。关闭占用该端口的 VRCFaceTracking。'),
+                    ('PICO 互联','在「实时」页选择 PICO 互联模块版本，开启互联的眼动和面捕，选择 VRCFT 兼容模式。两种来源各自保存校准。'),
                     ('连接 VRChat','启用 OSC 并加载兼容 VRCFaceTracking 的头像。Pinch 会按 OSCQuery 选择旧版参数、v2 参数或 Full Face 二进制协议。'),
                     ('校准','可直接使用内置校准，也可以按动作单独重录。按下校准时取最新一帧，松开保存。「恢复初始档案」可还原内置动作。'),
                     ('龇牙与张嘴','露齿时让上下牙自然接触。张嘴一半时放松嘴唇。实时页会显示嘴部开合和嘴角上扬。')]:
@@ -416,17 +759,24 @@ class PinchPico(Window):
 
 def main():
     english=read(LOCAL/'settings.json',{}).get('language')=='en'
-    app=QApplication(sys.argv)
+    steamvr_launch = LAUNCH_ARG in sys.argv[1:]
+    stage_name = next((arg.removeprefix(UPDATE_STAGE_ARG) for arg in sys.argv[1:]
+                       if arg.startswith(UPDATE_STAGE_ARG)), '')
+    app=QApplication([arg for arg in sys.argv if arg != LAUNCH_ARG and not arg.startswith(UPDATE_STAGE_ARG)])
+    app.setApplicationVersion(APP_VERSION)
     app.setStyle('Fusion')
     app.setStyleSheet(STYLE)
     lib=ctypes.WinDLL('kernel32',use_last_error=True)
     lib.CreateMutexW.restype=ctypes.c_void_p
-    lock=lib.CreateMutexW(None,False,'PicoSoloAppV1')
-    if not lock or ctypes.get_last_error()==183:
+    lock=lib.CreateMutexW(None,False,APP_MUTEX)
+    already_running = ctypes.get_last_error()==183
+    if steamvr_launch and already_running:
+        return
+    if not lock or already_running:
         QMessageBox.information(None,'Pinch',translate('PICO 面捕已在运行。',english))
         return
     try:
-        relay=Direct(selected_module_version())
+        relay=Direct.connect(*input_preferences(LOCAL))
     except OSError as e:
         QMessageBox.critical(None,'Pinch',translate(str(e),english))
         return
@@ -434,8 +784,16 @@ def main():
     try:
         win=PinchPico(relay)
         win.show()
+        if stage_name and getattr(sys, 'frozen', False):
+            QTimer.singleShot(0, win, partial(mark_update_ready, Path(sys.executable).resolve().parent, stage_name))
+        if getattr(sys, 'frozen', False) and not steamvr_launch:
+            win.register_with_steamvr()
+        else:
+            QTimer.singleShot(0, win, win.check_release)
         app.exec()
     finally:
         (win.relay if win else relay).close()
+        if win is not None and win.portable:
+            win.steamvr_worker.waitForDone()
 
 if __name__=='__main__':main()

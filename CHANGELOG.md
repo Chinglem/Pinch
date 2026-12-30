@@ -25,6 +25,12 @@
 
 - Changed the in-app credit to “Code contributors”.
 - Updated the in-app version number.
+## Unreleased
+
+- 启动时检查 GitHub 上的稳定版更新。Windows 便携版可在确认后下载、安装并自动重启。
+- Windows 便携版首次注册到 SteamVR 后，会询问一次是否启用自启动。Pinch 设置页的开关与 SteamVR 同步。
+- Check for stable updates on launch. After confirmation, the Windows portable build downloads, installs and restarts.
+- Ask once whether to enable startup after the Windows portable build first registers with SteamVR. Keep the Pinch Settings switch in sync with SteamVR.
 
 ## 1.1.0
 

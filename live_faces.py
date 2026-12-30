@@ -72,6 +72,7 @@ def compare(raw, output, direction=0.):
 
 class Bars(QWidget):
     pairs = None
+    empty_text = '连接头显后开始录制，或打开已有片段'
     lids = None
     show_faces = False
     single = None
@@ -160,7 +161,8 @@ class Bars(QWidget):
     def paintEvent(self,event):
         p = QPainter(self)
         if not self.pairs:
-            p.drawText(self.rect(),Qt.AlignCenter,'连接头显后开始录制，或打开已有片段')
+            p.setPen(QColor('#aeaeae'))
+            p.drawText(self.rect(),Qt.AlignCenter | Qt.TextWordWrap,self.empty_text)
             return
         if self.show_faces:
             p.setRenderHint(QPainter.Antialiasing)

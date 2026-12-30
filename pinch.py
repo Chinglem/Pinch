@@ -24,7 +24,8 @@ def read(path,default):
     except (OSError,ValueError):return default
 STYLE="""
 QWidget{font:14px "Microsoft YaHei UI";color:#efefef;}
-QMessageBox,#main{background:#141414}
+QMessageBox,QInputDialog,#main{background:#141414}
+QInputDialog QSpinBox{background:#303030;border:1px solid #555;border-radius:6px;padding:6px}
 QLabel{background:transparent}
 QLabel#title{font-size:23px;font-weight:700}
 QLabel#h{font-size:16px;font-weight:600}
@@ -291,7 +292,8 @@ class Window(QWidget):
         a=layout(self,pad=24,gap=15)
         icon=lab('');icon.setPixmap(self.windowIcon().pixmap(42,42))
         self.status=lab('等待连接','live')
-        a.addLayout(line(icon,lab('Pinch','title'),None,self.status))
+        self.header=line(icon,lab('Pinch','title'),None,self.status)
+        a.addLayout(self.header)
         self.stack=QStackedWidget();self.nav=QButtonGroup(self);row=layout(h=True,gap=4)
         pages=[('实时',self.home),('校准',self.calibration),('高级设置',self.advanced),('使用说明',self.help),('设置',self.settings_page)]
         for i,(name,_) in enumerate(pages):
@@ -340,6 +342,7 @@ class Window(QWidget):
             self.output_target.setCurrentIndex(max(0,self.output_target.findData(selected)))
             self.output_target.blockSignals(False)
         for side,(ip,port) in self.osc_fields.items():
+            if self.direct_input:port.setSpecialValueText(self.text_for('自动'))
             if self.english:
                 name='OSC Receiver' if side=='input' else 'OSC Send'
             else:
@@ -383,7 +386,7 @@ class Window(QWidget):
         self.language.setAccessibleName('界面语言')
         a.addLayout(line(lab('界面语言','h'),None,self.language))
         for side,name,tip in (
-            ('input','OSC 输入', '接收头像切换通知，面捕来自 PICO 互联。'
+            ('input','OSC 输入', '接收 VRChat 头像切换通知。Steam Link 面捕端口在「实时」页设置。'
              if direct else '本机监听地址，接收面捕数据。'),
             ('output','OSC 输出','自动发现 VRChat，也可指定接收设备的端口。' if direct else '面捕数据发送目标。')):
             box=card(a,15)
@@ -391,7 +394,7 @@ class Window(QWidget):
             box.addWidget(lab(tip,'dim'))
             ip=QLineEdit()
             port=QSpinBox()
-            port.setRange(1,65535)
+            port.setRange(0 if direct else 1,65535)
             for field in (ip,port):
                 field.setStyleSheet('background:#303030;border:1px solid #555;border-radius:6px;padding:6px')
                 field.setMinimumWidth(145)
@@ -423,6 +426,9 @@ class Window(QWidget):
                 values['output_target']=self.output_target.currentData()
             try:
                 values=osc_settings.validate(values,direct)
+                if direct and self.input_conflict(values):
+                    self.show_note('Steam Link 端口与 VRChat 端口冲突')
+                    return
                 osc_settings.check_bind(values,self.osc_current)
             except ValueError:
                 self.show_note('地址无效或输入输出冲突。')

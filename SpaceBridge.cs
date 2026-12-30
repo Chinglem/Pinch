@@ -9,6 +9,9 @@ public sealed class SpaceBridge:ExtTrackingModule {
     MemoryMappedFile map;
     MemoryMappedViewAccessor view;
     float[] w=new float[70];
+    readonly float[] raw=new float[74];
+    const int RawOffset=512;
+    long lastRaw;
     bool eyes,face;
     readonly float[] groups=new float[15];
     static int Group(U u) => u switch {
@@ -27,6 +30,43 @@ public sealed class SpaceBridge:ExtTrackingModule {
         _ => 13
     };
     public override (bool SupportsEye,bool SupportsExpression) Supported => (true,true);
+    internal void InitializeSteamLink(){
+        map=MemoryMappedFile.OpenExisting("PicoSoloTemplateV1");
+        view=map.CreateViewAccessor();
+        eyes=face=true;
+    }
+
+    // Steam Link supplies the uncalibrated layer directly, in meta70.txt order.
+    // Take a stable snapshot once, then reapply it before every calibration pass.
+    internal bool ReadSteamLink(){
+        long seq=view.ReadInt64(RawOffset);
+        if(seq<=0)return false;
+        long age=Environment.TickCount64-view.ReadInt64(RawOffset+8);
+        if(age<0 || age>150){tongue.Reset();return false;}
+        if(seq!=lastRaw){
+            view.ReadArray(RawOffset+16,raw,0,raw.Length);
+            if(view.ReadInt64(RawOffset)!=seq)return false;
+            foreach(float value in raw)if(!float.IsFinite(value))return false;
+            lastRaw=seq;
+        }
+        ClearTongueEstimate();
+        var d=UnifiedTracking.Data;
+        d.Eye.Left.Gaze.x=raw[70]; d.Eye.Left.Gaze.y=raw[71];
+        d.Eye.Right.Gaze.x=raw[72]; d.Eye.Right.Gaze.y=raw[73];
+        d.Eye.Left.Openness=1f-raw[12]; d.Eye.Right.Openness=1f-raw[13];
+        d.Eye.Left.PupilDiameter_MM=d.Eye.Right.PupilDiameter_MM=5f;
+        d.Eye._minDilation=0; d.Eye._maxDilation=10;
+        d.Shapes[(int)U.EyeSquintLeft].Weight=raw[28];
+        d.Shapes[(int)U.EyeSquintRight].Weight=raw[29];
+        d.Shapes[(int)U.EyeWideLeft].Weight=raw[59];
+        d.Shapes[(int)U.EyeWideRight].Weight=raw[60];
+        d.Shapes[(int)U.CheekSuckLeft].Weight=raw[6];
+        d.Shapes[(int)U.CheekSuckRight].Weight=raw[7];
+        d.Shapes[(int)U.TongueOut].Weight=raw[68];
+        ApplyWeights(raw,1f,false,0f,true);
+        ApplyCalibration();
+        return true;
+    }
     public override (bool eyeSuccess,bool expressionSuccess) Initialize(bool eyeAvailable,bool expressionAvailable){
         var dir=Path.GetDirectoryName(typeof(SpaceBridge).Assembly.Location);
         var dll=Assembly.LoadFrom(Path.Combine(dir,"VRCFTPicoModule.dll"));
@@ -95,6 +135,9 @@ public sealed class SpaceBridge:ExtTrackingModule {
     public override void Update(){
         ClearTongueEstimate();
         pico.Status=Status; pico.Update();
+        ApplyCalibration();
+    }
+    void ApplyCalibration(){
         if(view==null)return;
         long seq=view.ReadInt64(0);
         long age=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-view.ReadInt64(8);
@@ -107,6 +150,21 @@ public sealed class SpaceBridge:ExtTrackingModule {
         if(view.ReadInt64(0)!=seq || !float.IsFinite(mix))return;
         mix=Math.Clamp(mix,0,1);
         foreach(float v in w) if(!float.IsFinite(v)||v<0||v>1)return;
+        ApplyWeights(w,mix,custom,tongueX,false);
+        var d=UnifiedTracking.Data;
+        view.Write(328,d.Shapes[(int)U.TongueDown].Weight);view.Write(332,mix);view.Write(312,face?d.Shapes[(int)U.JawOpen].Weight:-1f);
+        view.Write(316,eyes?d.Eye.Left.Openness:-1f);
+        view.Write(424,eyes?d.Eye.Right.Openness:-1f);
+        view.Write(432,d.Shapes[(int)U.TongueRight].Weight-d.Shapes[(int)U.TongueLeft].Weight);
+        view.Write(336,d.Shapes[(int)U.JawRight].Weight-d.Shapes[(int)U.JawLeft].Weight);
+        view.Write(340,d.Shapes[(int)U.MouthUpperRight].Weight-d.Shapes[(int)U.MouthUpperLeft].Weight);
+        view.Write(344,d.Shapes[(int)U.TongueUp].Weight-d.Shapes[(int)U.TongueDown].Weight);
+        view.Write(348,d.Shapes[(int)U.TongueOut].Weight);
+        view.Write(416,custom?0x464D3031:0);
+        view.Write(420,custom?groups[0]:1f);
+        view.Write(304,seq);
+    }
+    void ApplyWeights(float[] w,float mix,bool custom,float tongueX,bool native){
         var d=UnifiedTracking.Data;
         float Blend(float raw,float target,float amount) => Math.Clamp(raw+(target-raw)*amount,0,1);
         void Set(U u,float v){
@@ -125,7 +183,7 @@ public sealed class SpaceBridge:ExtTrackingModule {
             Set(U.BrowPinchRight,w[1]);Set(U.BrowLowererRight,w[1]);
         }
         if(face){
-            ApplyTongueX(tongueX,mix*(custom?groups[12]:1f),Environment.TickCount64);
+            if(!native)ApplyTongueX(tongueX,mix*(custom?groups[12]:1f),Environment.TickCount64);
             Set(U.JawOpen,w[24]);Set(U.JawLeft,w[25]);Set(U.JawRight,w[26]);Set(U.JawForward,w[27]);
             Set(U.MouthClosed,w[50]);
             Set(U.MouthUpperLeft,w[53]);Set(U.MouthLowerLeft,w[53]);
@@ -148,8 +206,9 @@ public sealed class SpaceBridge:ExtTrackingModule {
             Set(U.CheekPuffLeft,w[2]);
             Set(U.CheekSquintLeft,w[4]);
             Set(U.NoseSneerLeft,w[55]);
-            Set(U.MouthUpperUpLeft,Math.Max(0,w[61]-w[55]));
-            Set(U.MouthUpperDeepenLeft,Math.Max(0,w[61]-w[55]));
+            float leftLift=native?w[61]:Math.Max(0,w[61]-w[55]);
+            Set(U.MouthUpperUpLeft,leftLift);
+            Set(U.MouthUpperDeepenLeft,leftLift);
             Set(U.MouthCornerPullRight,w[33]);
             Set(U.MouthCornerSlantRight,w[33]);
             Set(U.MouthFrownRight,w[31]);
@@ -163,20 +222,10 @@ public sealed class SpaceBridge:ExtTrackingModule {
             Set(U.CheekPuffRight,w[3]);
             Set(U.CheekSquintRight,w[5]);
             Set(U.NoseSneerRight,w[56]);
-            Set(U.MouthUpperUpRight,Math.Max(0,w[62]-w[56]));
-            Set(U.MouthUpperDeepenRight,Math.Max(0,w[62]-w[56]));
+            float rightLift=native?w[62]:Math.Max(0,w[62]-w[56]);
+            Set(U.MouthUpperUpRight,rightLift);
+            Set(U.MouthUpperDeepenRight,rightLift);
         }
-        view.Write(328,d.Shapes[(int)U.TongueDown].Weight);view.Write(332,mix);view.Write(312,face?d.Shapes[(int)U.JawOpen].Weight:-1f);
-        view.Write(316,eyes?d.Eye.Left.Openness:-1f);
-        view.Write(424,eyes?d.Eye.Right.Openness:-1f);
-        view.Write(432,d.Shapes[(int)U.TongueRight].Weight-d.Shapes[(int)U.TongueLeft].Weight);
-        view.Write(336,d.Shapes[(int)U.JawRight].Weight-d.Shapes[(int)U.JawLeft].Weight);
-        view.Write(340,d.Shapes[(int)U.MouthUpperRight].Weight-d.Shapes[(int)U.MouthUpperLeft].Weight);
-        view.Write(344,d.Shapes[(int)U.TongueUp].Weight-d.Shapes[(int)U.TongueDown].Weight);
-        view.Write(348,d.Shapes[(int)U.TongueOut].Weight);
-        view.Write(416,custom?0x464D3031:0);
-        view.Write(420,custom?groups[0]:1f);
-        view.Write(304,seq);
     }
     public override void Teardown(){try{pico?.Teardown();}finally{view?.Dispose();map?.Dispose();}}
 }
@@ -185,7 +234,8 @@ internal sealed class TongueFilter {
     // Separate thresholds prevent a held gesture from toggling at its boundary.
     const float Enter=.45f, Leave=.18f, Extend=.09f, Retract=.06f;
     const int ConfirmMs=40, CenterMs=60, HoldMs=120;
-    const double LateralSmoothMs=80, ExtensionSmoothMs=32;
+    // Reach the opposite side within the existing 180 ms post-confirmation window.
+    const double LateralSmoothMs=45, ExtensionSmoothMs=32;
     long last=-1, lastSeen=-1, candidateSince;
     int side,candidate;
     float lateral;
