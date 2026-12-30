@@ -291,7 +291,7 @@ class Window(QWidget):
         a=layout(self,pad=24,gap=15)
         icon=lab('');icon.setPixmap(self.windowIcon().pixmap(42,42))
         self.status=lab('等待连接','live')
-        a.addLayout(line(icon,lab('Pinch','title'),lab('by Shen','dim'),None,self.status))
+        a.addLayout(line(icon,lab('Pinch','title'),None,self.status))
         self.stack=QStackedWidget();self.nav=QButtonGroup(self);row=layout(h=True,gap=4)
         pages=[('实时',self.home),('校准',self.calibration),('高级设置',self.advanced),('使用说明',self.help),('设置',self.settings_page)]
         for i,(name,_) in enumerate(pages):
@@ -331,6 +331,14 @@ class Window(QWidget):
             widget.setText(self.text_for(source))
         for widget,source in self.accessible:
             widget.setAccessibleName(self.text_for(source))
+        if hasattr(self,'output_target'):
+            selected=self.output_target.currentData()
+            self.output_target.blockSignals(True)
+            self.output_target.clear()
+            self.output_target.addItem(self.text_for('VRChat（自动发现）'),'vrchat')
+            self.output_target.addItem(self.text_for('Basis VVEStudio'),'basis')
+            self.output_target.setCurrentIndex(max(0,self.output_target.findData(selected)))
+            self.output_target.blockSignals(False)
         for side,(ip,port) in self.osc_fields.items():
             if self.english:
                 name='OSC Receiver' if side=='input' else 'OSC Send'
@@ -389,10 +397,19 @@ class Window(QWidget):
                 field.setMinimumWidth(145)
             box.addLayout(line(lab('IPv4'),ip,lab('端口'),port))
             self.osc_fields[side]=(ip,port)
+            if side=='output' and direct:
+                self.output_target=QComboBox()
+                self.output_target.addItem('VRChat（自动发现）','vrchat')
+                self.output_target.addItem('Basis VVEStudio','basis')
+                self.output_target.setAccessibleName('输出应用')
+                box.addLayout(line(lab('输出应用'),self.output_target))
         def fill(values):
             for side,(ip,port) in self.osc_fields.items():
                 ip.setText(values[side+'_ip'])
                 port.setValue(values[side+'_port'])
+            if direct:
+                index=self.output_target.findData(values.get('output_target','vrchat'))
+                self.output_target.setCurrentIndex(max(0,index))
         fill(self.osc_current)
         self.note=note=lab('','dim')
         self.note_source='保存并重启 Pinch 后，端口设置生效。'
@@ -402,6 +419,8 @@ class Window(QWidget):
             for side,(ip,port) in self.osc_fields.items():
                 values[side+'_ip']=ip.text()
                 values[side+'_port']=port.value()
+            if direct:
+                values['output_target']=self.output_target.currentData()
             try:
                 values=osc_settings.validate(values,direct)
                 osc_settings.check_bind(values,self.osc_current)
@@ -421,6 +440,16 @@ class Window(QWidget):
             self.show_note('已填入默认值，请保存。')
         a.addWidget(note)
         a.addLayout(line(btn('恢复默认',reset),None,btn('保存',save,'primary')))
+        contributors=card(a,15)
+        contributors.addWidget(lab('代码贡献者','h'))
+        names=lab(
+            '<a href="https://github.com/Chinglem">Chinglem</a>　'
+            '<a href="https://github.com/7485qw">7485qw</a><br>'
+            '<a href="https://github.com/Pasukalu">Pasukalu</a>　'
+            '<a href="https://github.com/daa0v0">daa0v0</a>', 'dim')
+        names.setOpenExternalLinks(True)
+        names.setWordWrap(True)
+        contributors.addWidget(names)
         a.addStretch()
 
     def advanced(self,a):
@@ -548,7 +577,7 @@ class Window(QWidget):
         for h,t in [('配置 VRCFT','打开 VRCFT 设置中的 OSC Send，将目标设为「设置」中的输入地址和端口（默认 127.0.0.1:9010）。VRCFT 会在头像报告 FullFaceTracking 时发送完整二进制面捕流；否则 Pinch 仍可接收普通表情 OSC。'),('连接 VRChat','启动 Pinch，再启动 VRChat 并启用 OSC。Pinch 会将解码、映射后的表情转发到设置中的输出目标（默认 VRChat 端口 9000）。若启用了旧版 SpaceBridge，请在 VRCFT 模块管理中停用它。'),('校准','进入「校准」，从自然放松开始。先采集自然放松，再按线稿和文字提示逐项保持动作。校准资料保存在本机。'),('调整','校准强度控制整体效果。高级设置可单独调整各类表情。开启插帧后以 100 Hz 输出，关闭时跟随 VRCFT 原生频率。')]:
             b.addWidget(lab(h,'h'));l=lab(t,'dim');l.setWordWrap(True);b.addWidget(l)
         b.addStretch()
-        a.addLayout(line(btn('打开校准目录',lambda:os.startfile(HOME)),None,lab('PINCH   /   1.0','mono')))
+        a.addLayout(line(btn('打开校准目录',lambda:os.startfile(HOME)),None,lab('PINCH   /   1.1.2','mono')))
     def live(self):
         return bool(self.relay.last_packet and time.monotonic()-self.relay.last_packet<.4)
     def tick(self):

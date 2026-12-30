@@ -4,8 +4,11 @@ import json
 import socket
 
 def defaults(direct):
-    return dict(input_ip='127.0.0.1',input_port=9001,
+    values=dict(input_ip='127.0.0.1',input_port=9001,
                 output_ip='127.0.0.1',output_port=9000)
+    if direct:
+        values['output_target']='vrchat'
+    return values
 
 def validate(data,direct):
     result={}
@@ -18,6 +21,11 @@ def validate(data,direct):
             raise ValueError
         result[side+'_ip']=str(ip)
         result[side+'_port']=port
+    if direct:
+        target=data.get('output_target','vrchat')
+        if target not in ('vrchat','basis'):
+            raise ValueError
+        result['output_target']=target
     if result['input_port'] and result['input_port']==result['output_port']:
         if result['input_ip'] in ('0.0.0.0',result['output_ip']):
             raise ValueError

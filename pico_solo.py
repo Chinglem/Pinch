@@ -44,6 +44,8 @@ def connection_update(line):
 
 
 def route_endpoint(update,osc):
+    if osc.get('output_target')=='basis':
+        return osc['output_port'],None,{},False,'Basis VVEStudio · VRCFT v2 OSC'
     # A manual receiver can use native face packets without a local OSCQuery server.
     port=osc['output_port']
     if not port:return update
@@ -113,6 +115,17 @@ def layout(types,keys):
             negative=_resolve(types,version,name+'Negative',('T','F'),by_leaf)
             bits.append((key,flag_paths,OSC_PARAMETER_ROOT+negative if negative else None))
     return floats,booleans,bits
+
+
+def basis_layout(keys):
+    """Route VRCFT v2 float channels to Basis-compatible avatar parameters."""
+    types={}
+    for key in keys:
+        version,kind,name=_channel(key)
+        if version=='v2' and kind=='f' and name:
+            path='FT/v2/'+name.removeprefix('v2/')
+            types[path]='f'
+    return layout(types,keys)
 
 def packets(row,plan,previous=None,force=False):
     floats,booleans,bits=plan
@@ -309,7 +322,8 @@ class Session:
                                 if last!=endpoint:refresh=0
                                 last=endpoint
                                 port,_,types,full_face,reason=endpoint
-                                plan=layout(types,keys)
+                                plan=(basis_layout(keys) if self.osc.get('output_target')=='basis'
+                                      else layout(types,keys))
                                 self.native_face=full_face and all(f'blob/{i:03d}' in keys for i in range(102))
                                 self.compatible=self.native_face or any(plan)
                             channels=dict(zip(keys,values[1:]))

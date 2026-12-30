@@ -77,12 +77,14 @@ EN = {
     '请先通过官方渠道安装 PICO 面捕模块，或将合法取得的 VRCFTPicoModule.dll 放在 host 目录。':'Install the official PICO tracking module or place VRCFTPicoModule.dll in the host folder.',
     '快速上手':'Quick start', '连接头显':'Connect your headset', '连接 VRChat':'Connect to VRChat',
     '模块对比':'Module comparison',
-    '龇牙与张嘴':'Showing teeth and opening your mouth', 'Pinch  ·  作者 Shen':'Pinch  ·  by Shen',
+    '龇牙与张嘴':'Showing teeth and opening your mouth', '代码贡献者':'Code contributors',
     '第三方许可':'Third-party notices', '许可原文':'Licenses', '校准目录':'Calibration folder',
     '配置 VRCFT':'Configure VRCFT', '调整':'Tuning', '打开校准目录':'Open calibration folder',
     'OSC 输入':'OSC input', 'OSC 输出':'OSC output', '端口':'UDP port', '自动':'Auto', '保存':'Save',
+    '输出应用':'Output app', 'VRChat（自动发现）':'VRChat (automatic)', 'Basis VVEStudio':'Basis VVEStudio',
+    'Basis VVEStudio · Full Face OSC':'Basis VVEStudio · Full Face OSC',
     '接收头像切换通知，面捕来自 PICO 互联。':'Receives avatar changes. Tracking comes from PICO Connect.',
-    '自动发现 VRChat，也可指定接收设备的端口。':'Discover VRChat automatically or enter the receiving device’s port.',
+    '自动发现 VRChat，或选择 Basis VVEStudio。':'Discover VRChat automatically or select Basis VVEStudio.',
     '本机监听地址，接收面捕数据。':'Local address for incoming face tracking.',
     '面捕数据发送目标。':'Destination for outgoing face tracking.',
     '保存并重启 Pinch 后，端口设置生效。':'Save and restart Pinch to apply OSC changes.',
@@ -108,8 +110,8 @@ EN = {
     '无法启动 OSC 中继（端口 9010 可能正在使用）。':'Cannot start OSC relay. Port 9010 may be in use.',
     '在 PICO 互联中开启眼动和面捕，选择 VRCFT 兼容模式。保持 VRCFaceTracking 和其他面捕程序关闭。':
         'Enable eye and face tracking in PICO Connect and select VRCFT compatibility mode. Close VRCFaceTracking and other tracking apps.',
-    '启用 OSC 并加载兼容 VRCFaceTracking 的头像。Pinch 会按 OSCQuery 选择旧版参数、v2 参数或 Full Face 二进制协议。':
-        'Enable OSC and load a VRCFT-compatible avatar. Pinch uses OSCQuery to select legacy, v2 or Full Face output.',
+    '启用 OSC 并加载兼容 VRCFaceTracking 的头像。VRChat 使用自动发现；Basis VVEStudio 在「设置 → OSC 输出」选择目标后，Pinch 会向 VVEStudio 的 OSC 端口发送 VRCFT Full Face 数据。':
+        'Enable OSC and load a VRCFT-compatible avatar. VRChat is discovered automatically. For Basis VVEStudio, select it under Settings → OSC Send and Pinch will send VRCFT Full Face data to its OSC port.',
     '可直接使用内置校准，也可以按动作单独重录。按下校准时取最新一帧，松开保存。「恢复初始档案」可还原内置动作。':
         'Use the presets or retake individual poses. Press to capture the latest frame and release to save. Restore presets resets all poses.',
     '露齿时让上下牙自然接触。张嘴一半时放松嘴唇。实时页会显示嘴部开合和嘴角上扬。':

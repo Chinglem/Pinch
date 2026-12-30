@@ -21,7 +21,7 @@
 
 ## 从源码运行
 
-两款头显共用 PICO 官方面捕模块，无需切换型号。仓库提供 Python 界面、映射算法、C# 采集宿主源码和构建脚本。GitHub 的源码压缩包需要先构建才能运行。
+两款头显共用 PICO 官方面捕模块，无需切换型号。Pinch 可将面捕发送到 VRChat，或发送到 Basis VVEStudio。仓库提供 Python 界面、映射算法、C# 采集宿主源码和构建脚本。GitHub 的源码压缩包需要先构建才能运行。
 
 ### 准备环境
 
@@ -50,7 +50,7 @@ py -3.12 -m pip install -r requirements.txt
 ### 连接与校准
 
 1. 在 PICO 互联中开启眼动与面捕，选择 VRCFT 兼容模式。退出其他面捕输出程序。
-2. 在 VRChat 中启用 OSC，加载支持面捕的头像。确认 Pinch 右上角显示「已连接」。
+2. 在目标应用启用 OSC 并加载支持面捕的头像。使用 VRChat 时保持默认自动发现。使用 Basis VVEStudio 时，在 Pinch「设置 → OSC 输出」选择「Basis VVEStudio」，确认输出地址和端口与 VVEStudio 的 OSC 接收设置一致（默认本机 UDP 9000），并加载兼容 VRCFaceTracking 的头像。
 3. 可直接使用内置动作，也可在「校准」页先录「自然放松」，再单独录制所需动作。闭嘴和龇牙各有左右两项歪嘴校准。摆好表情后按下校准按钮，程序只取按下时最新的一帧。松开按钮后保存，拖出按钮再松开可取消。
 4. 要增强哭脸，轻合双唇，放松下巴，左右嘴角自然下垂，校准「不开心 · 嘴角下垂」。如果笑时嘴张得过大，可分别重录「露齿笑」（上下牙轻轻合上，嘴角向两侧拉开并上扬）和「张嘴大笑」。
 
@@ -60,14 +60,15 @@ py -3.12 -m pip install -r requirements.txt
 
 ![单帧校准嘴角下垂](docs/frown.png)
 
-### VRChat 连接排查
+### OSC 连接排查
 
-Pinch 通过 VRCFaceTracking.Core 在本机发现 VRChat，注册 OSCQuery 和 OSC 服务，收到 `/avatar/change` 后重新加载参数。VRChat 显示的应用名以 `Pinch-` 开头。头像查询进程独立运行，使用本机回环地址，默认输出端口为 9000。
+Pinch 通过 VRCFaceTracking.Core 在本机发现 VRChat，注册 OSCQuery 和 OSC 服务，收到 `/avatar/change` 后重新加载参数。VRChat 显示的应用名以 `Pinch-` 开头。选择 Basis VVEStudio 时，Pinch 不依赖 VRChat 的 OSCQuery 发现，直接向设置的 UDP 端口发送 VRCFT Full Face 数据。两种目标默认端口均为 9000。
 
 | 提示 | 检查方法 |
 | --- | --- |
 | 面捕没有数据 | 确认 PICO 互联已连接头显，已开启眼动、面捕和 VRCFT 兼容模式。 |
 | 未发现 VRChat OSCQuery | 确认 VRChat 在同一台电脑运行，进入世界后重新启用 OSC。检查网络软件是否阻止本机 mDNS（UDP 5353）。 |
+| VVEStudio 没有表情 | 确认 Pinch 的输出应用选为 Basis VVEStudio，输出端口与 VVEStudio 的 OSC 接收端口一致，并启用了 OSC 和兼容 VRCFaceTracking 的头像。 |
 | 等待头像参数 | 等头像加载完成，或切换头像再试。 |
 | 未检测到兼容的面部参数 | 确认头像支持 VRCFT 参数或 Full Face Tracking。 |
 

@@ -61,4 +61,28 @@ Copy-Item -LiteralPath $module.FullName -Destination $out -Force
 & (Join-Path $PSScriptRoot 'scripts/Initialize-HostConfig.ps1') -DefaultConfig (Join-Path $PSScriptRoot 'config.default.ini') -Config (Join-Path $out 'config.ini') -Reset:$ResetConfig
 @{runtimeOptions=@{tfm='net10.0'; framework=@{name='Microsoft.NETCore.App'; version='10.0.0'}}} |
     ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $out 'PicoHost.runtimeconfig.json') -Encoding utf8NoBOM
+
+# Bundle only the .NET host and selected shared runtime. End users do not need
+# a machine-wide .NET installation. pico_solo.py stages this directory beside
+# PicoHost.dll and prefers its dotnet.exe when starting the host.
+$dotnetRoot = Split-Path (Split-Path (Split-Path $runtime.Path -Parent) -Parent) -Parent
+$portableRuntime = Join-Path $out 'runtime'
+if (Test-Path -LiteralPath $portableRuntime) {
+    Remove-Item -LiteralPath $portableRuntime -Recurse -Force
+}
+New-Item -ItemType Directory -Path $portableRuntime -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $dotnetRoot 'dotnet.exe') -Destination $portableRuntime -Force
+$portableFxr = Join-Path $portableRuntime "host/fxr/$($runtime.Version)"
+New-Item -ItemType Directory -Path $portableFxr -Force | Out-Null
+Get-ChildItem -LiteralPath (Join-Path $dotnetRoot "host/fxr/$($runtime.Version)") -Force |
+    Copy-Item -Destination $portableFxr -Recurse -Force
+$sharedTarget = Join-Path $portableRuntime "shared/Microsoft.NETCore.App/$($runtime.Version)"
+New-Item -ItemType Directory -Path $sharedTarget -Force | Out-Null
+Get-ChildItem -LiteralPath $runtime.Path -Force | Copy-Item -Destination $sharedTarget -Recurse -Force
+foreach ($notice in 'LICENSE.txt','ThirdPartyNotices.txt') {
+    $noticePath = Join-Path $dotnetRoot $notice
+    if (Test-Path -LiteralPath $noticePath) {
+        Copy-Item -LiteralPath $noticePath -Destination $portableRuntime -Force
+    }
+}
 Write-Host "Built PicoHost in $out using .NET $($runtime.Version)"

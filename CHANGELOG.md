@@ -1,5 +1,31 @@
 # 更新日志 / Changelog
 
+## 1.1.2
+
+### 调整
+
+- 移除主界面署名，在「设置」中列出 GitHub 代码贡献者并提供个人主页链接。
+- Windows 便携版内置 .NET 运行时，首次使用无需单独安装 .NET。
+- 增加向 Basis VVEStudio 发送 VRCFT Full Face OSC 数据的输出选项。
+
+### Changed
+
+- Removed the author credit from the main interface. Added GitHub code contributors and profile links to Settings.
+- Bundled the .NET runtime with the Windows portable build, so users do not need a separate .NET installation.
+- Added an output option for sending VRCFT Full Face OSC data to Basis VVEStudio.
+
+## 1.1.1
+
+### 调整
+
+- 将界面署名改为「代码贡献者」。
+- 更新界面版本号。
+
+### Changed
+
+- Changed the in-app credit to “Code contributors”.
+- Updated the in-app version number.
+
 ## 1.1.0
 
 ### 新增

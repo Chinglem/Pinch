@@ -409,7 +409,7 @@ class PinchPico(Window):
             b.addWidget(text)
         b.addStretch()
         root=Path(__file__).resolve().parent
-        a.addLayout(line(lab('Pinch  ·  作者 Shen','h'),None,
+        a.addLayout(line(lab('Pinch','h'),None,
                          btn('第三方许可',lambda:os.startfile(root/'THIRD_PARTY_NOTICES.txt')),
                          btn('许可原文',lambda:os.startfile(root/'licenses')),
                          btn('校准目录',lambda:os.startfile(LOCAL))))
